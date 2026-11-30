@@ -6,6 +6,7 @@ const Geo = preload("res://scripts/data/evron_geo.gd")
 const TerrainBrush = preload("res://scripts/edit/terrain_brush.gd")
 const EvronMaps = preload("res://scripts/data/evron_maps.gd")
 const DAY := 86400
+const Calendar = preload("res://scripts/world/calendar.gd")
 
 
 func run() -> void:
@@ -15,6 +16,7 @@ func run() -> void:
 	_territory()
 	_acceptance()
 	_reopen()
+	_demography_on_clock()
 
 
 ## Um ponto de terra alta, longe da costa.
@@ -213,3 +215,24 @@ func _reopen() -> void:
 		return fail("reabrir: o relevo de 15 é 100 m e o de antes de tudo é o original")
 	again.Close()
 	ok("A06: fechar e reabrir devolve os campos e o relevo de cada data")
+
+
+## A demografia é módulo do relógio: virar o mês calcula as cidades; recalcular repete os mesmos números.
+func _demography_on_clock() -> void:
+	var clock = main.clock
+	var reg = main.domains.registry
+	var c: int = reg.Create("pais", "Elmar")
+	var city: int = reg.AddPlace("Porto Elmar", "assentamento", 5.0, 30.0, 3.0, "")
+	var d := Calendar.from_seconds(clock.now)
+	var month := Calendar.to_seconds(d.year, d.month, 1)
+	reg.AddEstimate(c, city, month, 5000, 5000, "alta", "autor")
+	var next := Calendar.add_months(month, 1)
+	if not clock.advance_to(next):
+		return fail("avançar até a virada do mês")
+	var hist: Array = reg.DemographyHistory(city)
+	if hist.size() != 1 or hist[0].month_end != next or hist[0].before != 5000.0:
+		return fail("virar o mês calcula a cidade: %s" % [hist])
+	var after: float = hist[0].after
+	if main.demography.recompute(month) != 1 or reg.DemographyHistory(city)[0].after != after:
+		return fail("recalcular o mês dá o mesmo número com a mesma semente")
+	ok("demografia no relógio: o mês de Porto Elmar deu %d → %d; recalcular repete" % [5000, after])

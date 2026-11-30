@@ -99,6 +99,7 @@ public partial class Registry : RefCounted
         TerrainVersionsMigration,  // RegistryTerrain.cs
         TerritoryVersionsMigration,  // RegistryTerritory.cs
         FieldHistoryMigration,  // RegistrySheet.cs
+        DemographyMigration,  // RegistryDemography.cs
     };
 
     WorldDb _db = new();

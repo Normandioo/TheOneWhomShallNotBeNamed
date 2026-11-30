@@ -9,6 +9,7 @@ const HEADLESS_SUITES := [
 	"res://tests/suites/geo_suite.gd",
 	"res://tests/suites/edit_suite.gd",
 	"res://tests/suites/db_suite.gd",
+	"res://tests/suites/demography_suite.gd",  # sem cena: a demografia (E4)
 	"res://tests/suites/registry_suite.gd",
 	"res://tests/suites/sheet_suite.gd",
 	"res://tests/suites/hub_suite.gd",

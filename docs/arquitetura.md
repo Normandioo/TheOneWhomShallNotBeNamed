@@ -53,6 +53,7 @@ scripts/
     generator_controller.gd prévia, tirar sugestão pelo clique, aplicar e descartar
     world_files.gd   exportar e importar o mundo como pasta .world
     ruler.gd         a régua (botão Medir): pontos clicados e a soma dos trechos pela esfera
+    demography_controller.gd a demografia no relógio (calcula cada mês que termina) e recalcular
   edit/            comandos de edição: toda mudança é um comando com desfazer e refazer.
     command_stack.gd pilha de desfazer/refazer, limitada a 4% da RAM (48 a 256 MiB); cada comando = nome + objeto com Undo/Redo/Bytes;
                      Batch junta vários num desfazer só; o sinal applied(cmd) avisa quem precisa reler depois de desfazer ou refazer
@@ -497,6 +498,28 @@ godot --path . -s tests/shot.gd -- <pasta_das_capturas>                         
   `Main.refuse_map_edit` avisa na barra do tempo. Os cadastros continuam editáveis na data mostrada, como antes.
 - Teste: `history_suite` (com a cena; avança o relógio, por isso roda por último): relevo, território e lagos por data, o A06 inteiro
   (governo, população e relevo em datas distintas) e fechar e reabrir o banco.
+
+## Demografia (E4, migração 28)
+
+- **Modelo** (`RegistryDemography.cs`, `demografia-1`): a cada mês, cada cidade (lugar `assentamento`) com população em número:
+  nascimentos = P·natalidade/12; mortes = P·mortalidade/12; aglomeração = P·(natalidade − mortalidade)/12·P/teto; fome =
+  P·mortalidade por fome/12·(parte da comida que faltou). Teto = densidade × fator do bioma no ponto da cidade (camada `bioma`) × área do
+  círculo de alcance. Sem migração entre cidades nem faixas etárias.
+- **Parâmetros** (`demography_param`): taxas, densidade, alcance, bem de comida (0 = sem comida), comida por pessoa e um fator por bioma;
+  os não gravados valem o padrão do código. Mudar um parâmetro não refaz os meses já calculados.
+- **Comida:** com um bem escolhido e a cidade com povoado, o mês come do estoque (`stock_movement`, consumo, nota `demografia`) depois da
+  produção do mês (o módulo se registra depois dela); o que faltar vira fome.
+- **Semente:** a fração de cada número vira 0 ou 1 pessoa por um sorteio SplitMix64 de (semente do mundo + mês + cidade); a semente é
+  `WorldClock.derived_seed("demografia")` e a versão vai para `clock.models`. Mesma semente e versão = mesmos números.
+- **Resultado:** a estimativa exata da cidade no fim do mês (fonte `demografia`) e o registro do mês (`demography_run`, `demography_result`)
+  com antes, cada parcela, depois, teto e a explicação em texto.
+- **Fixação (A09):** uma estimativa do autor (outra fonte) dentro do mês prevalece; o modelo registra o que daria (`fixado`).
+  **Desatualizado:** o ponto de partida mudou depois do cálculo, ou há agora uma fixação no mês (`DemographyStale`).
+  **Recalcular** (`DemographyController.recompute`): `ResetDemography` apaga do mês em diante as estimativas geradas, o consumo e os
+  registros, e o controlador refaz mês a mês até o presente (o calendário é do GDScript).
+- **Relógio:** `demography_controller.gd` é módulo do relógio (passo de 1 dia; calcula na meia-noite do dia 1). Os meses não têm desfazer:
+  são histórico, como a produção.
+- Testes: `demography_suite` (sem cena: conta, repetição, fixação, desatualizado, comida, parâmetros) e `history_suite` (o mês pelo relógio).
 
 ## Calendário e relógio (etapas 1 a 3 do plano `Plano_Calendario_e_Mapas_Dinamicos_Evron.pdf`)
 

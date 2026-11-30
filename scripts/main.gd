@@ -49,6 +49,7 @@ const GeneratorController = preload("res://scripts/app/generator_controller.gd")
 const WhyCard = preload("res://scripts/ui/why_card.gd")
 const SettlementPanel = preload("res://scripts/ui/settlement_panel.gd")
 const ProductionController = preload("res://scripts/app/production_controller.gd")
+const DemographyController = preload("res://scripts/app/demography_controller.gd")
 const RulesController = preload("res://scripts/app/rules_controller.gd")
 const TypesController = preload("res://scripts/app/types_controller.gd")
 const WorldFiles = preload("res://scripts/app/world_files.gd")
@@ -92,6 +93,7 @@ var territories: TerritoryEditor      # pintar território, camadas, paleta e se
 var resources := ResourceController.new()
 var generator := GeneratorController.new()
 var production := ProductionController.new()
+var demography := DemographyController.new()
 var rules := RulesController.new()
 var types := TypesController.new()
 var world_files := WorldFiles.new()
@@ -325,6 +327,10 @@ func _ready() -> void:
 	rec_legend.shown_changed.connect(resources.set_rec_visible)
 	production.setup(domains, settlement_panel, globe.settlements, terrain, territories, clock)  # registra-se no relógio
 	production.month_processed.connect(func(_end: int) -> void: resources.refresh())  # a reserva mostrada mudou
+	demography.setup(domains, territories, clock)  # depois da produção: o mês come o que já estava no estoque
+	demography.month_processed.connect(func(_end: int) -> void:
+		domains.refresh_sheet()
+		production.refresh())
 	clock.state_changed.connect(production.refresh)  # o estoque é o da data mostrada: entrar e sair da consulta o muda
 	if domains.usable:
 		generator.setup(resources, resource_panel.generator, terrain)
@@ -396,6 +402,7 @@ func _ready() -> void:
 	if not temperature.is_empty():
 		seasonal = SeasonalTemperature.new(temperature)
 		_use_model(SeasonalTemperature.NAME, SeasonalTemperature.VERSION)
+	_use_model(DemographyController.NAME, DemographyController.VERSION)  # a semente e a versão vão para o salvamento (repetir cálculos)
 	clock.advancing.connect(func() -> void:  # as edições pendentes são da data de agora, não da próxima
 		save_terrain()
 		territories.save())
