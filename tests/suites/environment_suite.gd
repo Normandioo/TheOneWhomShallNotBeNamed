@@ -79,7 +79,7 @@ func _coast() -> void:
 	if t.HeightAt(sea) != before_sea or t.HeightAt(land) < 0.0:
 		return fail("desfazer as duas pinceladas devolve a costa")
 	main.redo()
-	if not main.domains.registry.SaveTerrain(t):
+	if not main.domains.registry.SaveTerrain(t, main.clock.now):
 		return fail("gravar o relevo")
 	var again = load("res://scripts/world/Terrain.cs").new()
 	again.Setup(EvronMaps.load_height())

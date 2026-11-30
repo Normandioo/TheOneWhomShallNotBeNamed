@@ -68,6 +68,8 @@ const UiKit = preload("res://scripts/ui/ui_kit.gd")
 
 ## Banco dos cadastros de domínio (país, cultura, etnia...). Os testes com cena usam ":memory:" para não tocar no do usuário.
 var _terrain_loaded := false
+const PRESENT := 9223372036854775807  # Registry.Forever: o relevo do presente
+var _terrain_shown := PRESENT  # a data do relevo na memória (consultar troca; o presente volta ao sair)
 var domains_db := "user://evron_world.db"
 
 var terrain: Terrain
@@ -394,6 +396,7 @@ func _ready() -> void:
 	if not temperature.is_empty():
 		seasonal = SeasonalTemperature.new(temperature)
 		_use_model(SeasonalTemperature.NAME, SeasonalTemperature.VERSION)
+	clock.advancing.connect(func() -> void: save_terrain())  # as edições pendentes são da data de agora, não da próxima
 	clock.state_changed.connect(_on_clock_changed)
 	clock.time_changed.connect(_on_clock_changed)
 	time_bar.play_toggled.connect(func() -> void:
@@ -591,7 +594,7 @@ func _unhandled_input(e: InputEvent) -> void:
 	# No modo pintar território, o botão esquerdo pinta (a câmera só gira com o direito), como no pincel de terreno.
 	if territories.painting_territory:
 		if e is InputEventMouseButton and e.button_index == MOUSE_BUTTON_LEFT:
-			if e.pressed:
+			if e.pressed and not refuse_map_edit():
 				var n := globe.pick(e.position)
 				if territories.territory_mode == "fronteira":
 					territories.draft_anchor(n)
@@ -609,7 +612,7 @@ func _unhandled_input(e: InputEvent) -> void:
 	# Com um pincel ativo, o botão esquerdo pinta (a câmera só gira com o direito).
 	if tool != ToolPanel.NAVIGATE and e is InputEventMouseButton and e.button_index == MOUSE_BUTTON_LEFT:
 		var n := globe.pick(e.position)
-		if e.pressed and n != Vector3.ZERO:
+		if e.pressed and n != Vector3.ZERO and not refuse_map_edit():
 			brush.begin(n)
 		elif not e.pressed and brush.active:
 			brush.end()
@@ -933,6 +936,8 @@ func set_tool(op: int) -> void:
 
 
 func undo() -> void:
+	if refuse_map_edit():
+		return
 	if brush.active:
 		brush.end()
 	territories.territory_end()
@@ -940,6 +945,8 @@ func undo() -> void:
 
 
 func redo() -> void:
+	if refuse_map_edit():
+		return
 	territories.territory_end()
 	commands.redo()
 
@@ -953,7 +960,25 @@ func save_terrain(finish_stroke := false) -> bool:
 		brush.end()
 	if not _terrain_loaded:
 		return not terrain.HasEdits
-	return domains.registry.SaveTerrain(terrain)
+	return domains.registry.SaveTerrain(terrain, clock.now)  # só se edita no presente: a data é a de agora
+
+
+## Consultar uma data põe na memória o relevo daquela data; voltar ao presente o devolve. Antes de sair do presente, grava o pendente.
+func _show_terrain_date() -> void:
+	var want: int = clock.view_time if clock.viewing else PRESENT
+	if want == _terrain_shown or not _terrain_loaded:
+		return
+	if _terrain_shown == PRESENT:
+		save_terrain(true)
+	domains.registry.ShowTerrainAt(terrain, want)
+	_terrain_shown = want
+
+
+## Em consulta o mapa não se edita (mudar o passado é outra linha do tempo): avisa e devolve true.
+func refuse_map_edit() -> bool:
+	if clock.viewing:
+		time_bar.show_message("Consultando o passado: o mapa não se edita. Volte ao presente para editar ou desfazer.")
+	return clock.viewing
 
 
 ## Por que o relevo não pôde ser gravado (para as mensagens de exportar e importar).
@@ -985,6 +1010,7 @@ func _use_model(model_name: String, version: int) -> void:
 
 
 func _on_clock_changed() -> void:
+	_show_terrain_date()
 	domains.set_time(clock.shown())
 	material.set_season(SeasonalTemperature.july_weight(clock.shown()))
 	time_bar.show_clock(clock)

@@ -32,7 +32,7 @@ scripts/
                      tiles de 512 px, composição das camadas para a tela e máscara, importação de PNG, fronteiras vetoriais e contornos
     RegistryTypes.cs / RegistryRules.cs / RegistryWorldFile.cs (C#, partes do Registry) tipos, campos e camadas como dados;
                      regras declarativas e fixações; o mundo como pasta .world
-    RegistryTerrain.cs (C#, parte do Registry) o relevo editado no banco, em blocos de 64 px (`terrain_tile`)
+    RegistryTerrain.cs (C#, parte do Registry) o relevo editado no banco, em blocos de 64 px com uma versão por data (`terrain_version`)
     RegistryUndo.cs  (C#, parte do Registry) o desfazer dos cadastros: gatilhos temporários que anotam o que muda entre BeginRecord e EndRecord
     RegistryResources.cs (C#, parte do Registry) catálogo de recursos e ocorrências; cada gravação devolve um ResourceEdit
     Vec.cs           (C#) vetor em double na esfera (distâncias)
@@ -465,14 +465,28 @@ godot --path . -s tests/shot.gd -- <pasta_das_capturas>                         
 
 - O globo usa os mapas de 4096 px (9,77 km por pixel no equador): de perto fica borrado; os blocos existem, mas o
   dado de 16K disponível não tem mais detalhe que o de 4K.
-- Relevo e território são gravados no banco, mas só no estado atual: não têm versões por data nem linhas alternativas
-  (os cadastros, nomes, vínculos e presenças têm validade; o mapa não).
+- O relevo tem versões por data (seção "Mapa por data"); o território ainda guarda só o estado atual. Nenhum dos dois tem
+  linhas alternativas (A07, fora desta entrega).
 - As camadas são lidas de `data/evron/`, que não entra no export do Godot.
 - Erosão e rios rodam na grade de 4K (9,8 km por pixel): um vale de verdade não cabe num pixel, e por isso o rio
   ainda se interrompe nos platôs em degraus do Gleba. O passo seguinte é a altitude em blocos editáveis (a mesma
   pirâmide), com a erosão rodando na resolução do bloco.
 - A camada Relevo (16K, em blocos) é uma imagem pronta: a edição muda a luz, não a cor. A legenda a marca como
   desatualizada depois de uma edição, como as outras camadas do Gleba.
+
+## Mapa por data (A06)
+
+- **Relevo** (`RegistryTerrain.cs`, migração 25): `terrain_version(tile, t, data, recorded_at)`, um bloco de 64 px por data do mundo em que
+  foi editado. `t` é a data do acontecimento (o presente em que se editou); `recorded_at`, quando foi gravado. O estado numa data é, em cada
+  bloco, a última versão até ela; sem versão, o Gleba. As edições de antes da migração não têm data e valem desde sempre.
+- **Gravar com a data certa:** só se edita no presente, então `Main.save_terrain` grava com `clock.now`. O relógio avisa antes de andar
+  (`WorldClock.advancing`) e o pendente é gravado com a data de antes do avanço.
+- **Consultar:** ao entrar numa data, `Main._show_terrain_date` grava o pendente e põe na memória o relevo dela (`ShowTerrainAt`); voltar
+  ao presente devolve a última versão. O Gleba de cada bloco editado fica na memória (`Terrain.KeepBase`, guardado antes da primeira
+  mudança ou ao abrir): só os blocos editados, 20 KiB cada.
+- **Em consulta o mapa não se edita** (pincéis, pintura de território, desfazer e refazer): editar o passado é uma linha alternativa (A07).
+  `Main.refuse_map_edit` avisa na barra do tempo. Os cadastros continuam editáveis na data mostrada, como antes.
+- Teste: `history_suite` (com a cena; avança o relógio, por isso roda por último).
 
 ## Calendário e relógio (etapas 1 a 3 do plano `Plano_Calendario_e_Mapas_Dinamicos_Evron.pdf`)
 

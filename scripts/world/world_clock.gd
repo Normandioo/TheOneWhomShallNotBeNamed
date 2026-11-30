@@ -16,6 +16,7 @@ const Calendar = preload("res://scripts/world/calendar.gd")
 signal time_changed         # o presente andou (depois de processar todo o intervalo)
 signal state_changed        # pausa, velocidade, consulta ou eventos mudaram
 signal event_fired(event: Dictionary)  # {id, at, name}
+signal advancing            # o presente vai andar: quem guarda edições do presente as grava com a data de agora
 
 const MAX_TICK := 1.0  # s reais por quadro; evita um salto enorme depois de a janela ficar parada
 
@@ -166,6 +167,7 @@ func restore(d: Dictionary) -> bool:
 # --- Processamento do intervalo -------------------------------------------------------------------------------
 
 func _move_to(target: int) -> void:
+	advancing.emit()
 	var from := now
 	while true:
 		var t := target

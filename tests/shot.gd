@@ -39,6 +39,7 @@ const SCENE_SUITES := [
 	"res://tests/suites/split_suite.gd",  # com a cena: dividir pelo pincel de fronteira
 	"res://tests/suites/environment_suite.gd",  # com a cena: costa, lago, bioma e alinhamento entre zooms
 	"res://tests/suites/map_suite.gd",  # com a cena: mapa plano, régua e lote
+	"res://tests/suites/history_suite.gd",  # com a cena: o mapa por data (avança o relógio: por último)
 ]
 
 
