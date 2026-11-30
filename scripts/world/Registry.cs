@@ -97,6 +97,7 @@ public partial class Registry : RefCounted
         PaintedDataMigration,  // RegistryTerritory.cs
         SettlementCityMigration,  // RegistryProduction.cs
         TerrainVersionsMigration,  // RegistryTerrain.cs
+        TerritoryVersionsMigration,  // RegistryTerritory.cs
     };
 
     WorldDb _db = new();

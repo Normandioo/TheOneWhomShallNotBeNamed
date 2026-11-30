@@ -465,8 +465,7 @@ godot --path . -s tests/shot.gd -- <pasta_das_capturas>                         
 
 - O globo usa os mapas de 4096 px (9,77 km por pixel no equador): de perto fica borrado; os blocos existem, mas o
   dado de 16K disponível não tem mais detalhe que o de 4K.
-- O relevo tem versões por data (seção "Mapa por data"); o território ainda guarda só o estado atual. Nenhum dos dois tem
-  linhas alternativas (A07, fora desta entrega).
+- Relevo e território têm versões por data (seção "Mapa por data"), mas não linhas alternativas (A07, fora desta entrega).
 - As camadas são lidas de `data/evron/`, que não entra no export do Godot.
 - Erosão e rios rodam na grade de 4K (9,8 km por pixel): um vale de verdade não cabe num pixel, e por isso o rio
   ainda se interrompe nos platôs em degraus do Gleba. O passo seguinte é a altitude em blocos editáveis (a mesma
@@ -484,6 +483,12 @@ godot --path . -s tests/shot.gd -- <pasta_das_capturas>                         
 - **Consultar:** ao entrar numa data, `Main._show_terrain_date` grava o pendente e põe na memória o relevo dela (`ShowTerrainAt`); voltar
   ao presente devolve a última versão. O Gleba de cada bloco editado fica na memória (`Terrain.KeepBase`, guardado antes da primeira
   mudança ou ao abrir): só os blocos editados, 20 KiB cada.
+- **Território e camadas pintadas** (`RegistryTerritory.cs`, migração 26): `territory_version(level, tx, ty, t, data, recorded_at)`, um tile
+  de 512 px por nível e data (países, subdivisões, áreas culturais, reivindicações, biomas, lagos e recursos); tile que ficou sem dono grava
+  um blob vazio. Os contornos do lápis de fronteira têm versão por data em `territory_bounds`. A data da gravação é `Registry.MapNow`,
+  que Main mantém no presente; o relógio grava o pendente antes de andar. `TerritoryEditor.show_date` relê as camadas abertas na data
+  consultada (os biomas sem versão na data são os do Gleba; o lago muda a água do terreno, e a costa acompanha) e, em consulta, `save`
+  não grava nada.
 - **Em consulta o mapa não se edita** (pincéis, pintura de território, desfazer e refazer): editar o passado é uma linha alternativa (A07).
   `Main.refuse_map_edit` avisa na barra do tempo. Os cadastros continuam editáveis na data mostrada, como antes.
 - Teste: `history_suite` (com a cena; avança o relógio, por isso roda por último).

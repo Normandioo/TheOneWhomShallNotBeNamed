@@ -12,6 +12,7 @@ func run() -> void:
 	if main == null:
 		return fail("esta suíte precisa da cena")
 	_terrain()
+	_territory()
 
 
 ## Um ponto de terra alta, longe da costa.
@@ -79,3 +80,65 @@ func _terrain() -> void:
 	if t.HeightAt(p) != h0:
 		return fail("desfazer as duas pinceladas no presente devolve o original")
 	ok("relevo por data: grava e relê o presente e as datas")
+
+
+func _territory() -> void:
+	var terr = main.territories
+	var reg = main.domains.registry
+	var clock = main.clock
+	var t = main.terrain
+	var a: int = reg.Create("pais", "Arvel")
+	var b: int = reg.Create("pais", "Brisa")
+	var spot := Geo.dir(-20, 130)
+	var lake := Vector3.ZERO
+	for lat in range(20, 60, 2):  # terra firme, sem lago do Gleba
+		var n := Geo.dir(lat, 25.0)
+		if t.HeightAt(n) > 200.0 and not t.IsLake(t.PixelOf(n)):
+			lake = n
+			break
+	if lake == Vector3.ZERO:
+		return fail("não achei terra firme para o lago")
+	var countries = terr.layer("pais")
+	var before: int = countries.OwnerAt(spot)
+	var t1: int = clock.now
+	countries.Begin()
+	countries.Dab(spot, 300, a, false, -1)
+	countries.End()
+	if not terr.save():
+		return fail("gravar o território")
+	if not clock.advance_by(DAY):
+		return fail("avançar um dia")
+	var t2: int = clock.now
+	countries.Begin()
+	countries.Dab(spot, 300, b, false, -1)
+	countries.End()
+	terr.start_data("lago", 1)
+	terr.territory_radius = 30.0
+	terr.territory_begin(lake)
+	terr.territory_end()
+	terr.stop_painting()
+	if not terr.save() or not t.IsLake(t.PixelOf(lake)):
+		return fail("gravar o território e o lago da segunda data")
+	var dates: PackedInt64Array = reg.TerritoryDates("pais")
+	if not (t1 in dates and t2 in dates):
+		return fail("o território grava uma versão em cada data: %s" % [dates])
+
+	clock.enter_view(t1 - 1)
+	if countries.OwnerAt(spot) != before:
+		return fail("antes da primeira pintura o ponto é de quem era: %d" % countries.OwnerAt(spot))
+	clock.enter_view(t1)
+	if countries.OwnerAt(spot) != a or t.IsLake(t.PixelOf(lake)):
+		return fail("na primeira data o ponto é de Arvel e o lago ainda não existe")
+	if not terr.save() or reg.TerritoryDates("pais").size() != dates.size():
+		return fail("em consulta gravar não grava nada")
+	clock.enter_view(t2)
+	if countries.OwnerAt(spot) != b or not t.IsLake(t.PixelOf(lake)):
+		return fail("na segunda data o ponto é de Brisa e o lago existe")
+	clock.exit_view()
+	if countries.OwnerAt(spot) != b or not t.IsLake(t.PixelOf(lake)):
+		return fail("voltar ao presente devolve o território e o lago")
+	var again = load("res://scripts/world/Territory.cs").new()
+	again.Setup(t)
+	if not reg.LoadTerritoryLevelAt("pais", again, t1) or again.OwnerAt(spot) != a:
+		return fail("reler a primeira data do banco")
+	ok("território por data: países e lagos mudam em cada data, a consulta não grava, o presente volta")

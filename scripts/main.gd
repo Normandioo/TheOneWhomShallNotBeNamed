@@ -396,7 +396,9 @@ func _ready() -> void:
 	if not temperature.is_empty():
 		seasonal = SeasonalTemperature.new(temperature)
 		_use_model(SeasonalTemperature.NAME, SeasonalTemperature.VERSION)
-	clock.advancing.connect(func() -> void: save_terrain())  # as edições pendentes são da data de agora, não da próxima
+	clock.advancing.connect(func() -> void:  # as edições pendentes são da data de agora, não da próxima
+		save_terrain()
+		territories.save())
 	clock.state_changed.connect(_on_clock_changed)
 	clock.time_changed.connect(_on_clock_changed)
 	time_bar.play_toggled.connect(func() -> void:
@@ -1010,7 +1012,10 @@ func _use_model(model_name: String, version: int) -> void:
 
 
 func _on_clock_changed() -> void:
+	if domains.usable:
+		domains.registry.MapNow = clock.now  # o território grava na data do presente
 	_show_terrain_date()
+	territories.show_date(clock.view_time if clock.viewing else PRESENT)
 	domains.set_time(clock.shown())
 	material.set_season(SeasonalTemperature.july_weight(clock.shown()))
 	time_bar.show_clock(clock)

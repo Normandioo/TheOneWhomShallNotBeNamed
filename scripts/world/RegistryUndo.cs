@@ -10,7 +10,7 @@ namespace Evron;
 /// Ficam de fora as tabelas de pixels, que têm comando próprio (TerrainEdit, TerritoryEdit).
 public partial class Registry
 {
-    static readonly HashSet<string> NotRecorded = ["terrain_tile", "terrain_version", "territory_layer", "territory_tile", "sqlite_sequence"];
+    static readonly HashSet<string> NotRecorded = ["terrain_tile", "terrain_version", "territory_layer", "territory_tile", "territory_version", "territory_bounds", "sqlite_sequence"];
 
     int _recording;          // BeginRecord aninhado: só o de fora liga e desliga
     long _recordStart;       // primeiro seq do registro aberto
