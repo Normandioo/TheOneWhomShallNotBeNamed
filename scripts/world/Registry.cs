@@ -98,6 +98,7 @@ public partial class Registry : RefCounted
         SettlementCityMigration,  // RegistryProduction.cs
         TerrainVersionsMigration,  // RegistryTerrain.cs
         TerritoryVersionsMigration,  // RegistryTerritory.cs
+        FieldHistoryMigration,  // RegistrySheet.cs
     };
 
     WorldDb _db = new();

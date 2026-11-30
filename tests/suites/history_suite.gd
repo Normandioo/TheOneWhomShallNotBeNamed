@@ -13,6 +13,8 @@ func run() -> void:
 		return fail("esta suíte precisa da cena")
 	_terrain()
 	_territory()
+	_acceptance()
+	_reopen()
 
 
 ## Um ponto de terra alta, longe da costa.
@@ -142,3 +144,72 @@ func _territory() -> void:
 	if not reg.LoadTerritoryLevelAt("pais", again, t1) or again.OwnerAt(spot) != a:
 		return fail("reler a primeira data do banco")
 	ok("território por data: países e lagos mudam em cada data, a consulta não grava, o presente volta")
+
+
+## A06 inteiro: relevo, governo e população mudados em datas distintas; cada data mostra o seu estado e o presente não muda.
+func _acceptance() -> void:
+	var clock = main.clock
+	var reg = main.domains.registry
+	var t = main.terrain
+	var brush = main.brush
+	var c: int = reg.Create("pais", "Corvia")
+	var p := _highland()
+	var ta: int = clock.now
+	reg.SetField(c, "pais.governo", "known", "Monarquia")
+	reg.SetTotal(c, ta, 1000)
+	brush.op = TerrainBrush.Op.SEA
+	brush.begin(p)
+	brush.end()
+	clock.advance_by(DAY)
+	var tb: int = clock.now
+	reg.SetField(c, "pais.governo", "known", "República")
+	reg.SetTotal(c, tb, 1500)
+	clock.advance_by(DAY)
+	brush.op = TerrainBrush.Op.LAND
+	brush.begin(p)
+	brush.end()
+	var expect := {ta: ["Monarquia", 1000.0, -50.0], tb: ["República", 1500.0, -50.0]}
+	for when in expect:
+		clock.enter_view(when)
+		var got := [reg.GetField(c, "pais.governo").value, reg.PopulationOf(c, when).total, t.HeightAt(p)]
+		if got != expect[when]:
+			return fail("na data %d deveria ser %s, é %s" % [when, expect[when], got])
+	clock.exit_view()
+	var now := [reg.GetField(c, "pais.governo").value, reg.PopulationOf(c, clock.now).total, t.HeightAt(p)]
+	if now != ["República", 1500.0, 5.0]:
+		return fail("o presente não muda com as consultas: %s" % [now])
+	main.undo()
+	ok("A06: governo, população e relevo em datas distintas; cada consulta mostra o seu estado e o presente fica intacto")
+
+
+## Fechar e reabrir o banco: os campos e o relevo de cada data voltam.
+func _reopen() -> void:
+	var path := out_dir.path_join("history_suite_%d.db" % Time.get_ticks_usec())
+	var reg = load("res://scripts/world/Registry.cs").new()
+	reg.Open(path)
+	var c: int = reg.Create("pais", "Dorna")
+	var terrain = load("res://scripts/world/Terrain.cs").new()
+	terrain.Setup(Image.create(258, 129, false, Image.FORMAT_RF))
+	reg.FieldTime = 10
+	reg.SetField(c, "pais.governo", "known", "Conselho")
+	terrain.SetH(500, 100.0)
+	reg.SaveTerrain(terrain, 10)
+	reg.FieldTime = 20
+	reg.SetField(c, "pais.governo", "known", "")
+	terrain.SetH(500, 200.0)
+	reg.SaveTerrain(terrain, 20)
+	reg.Close()
+	var again = load("res://scripts/world/Registry.cs").new()
+	again.Open(path)
+	var back = load("res://scripts/world/Terrain.cs").new()
+	back.Setup(Image.create(258, 129, false, Image.FORMAT_RF))
+	again.FieldTime = 15
+	if again.GetField(c, "pais.governo").value != "Conselho" or not again.LoadTerrain(back) or back.GetH(500) != 200.0:
+		return fail("reabrir: o campo de 15 é Conselho e o relevo do presente é 200 m")
+	again.FieldTime = 25
+	if again.GetField(c, "pais.governo").state != "unfilled":
+		return fail("reabrir: o campo apagado em 20 está vazio depois")
+	if not again.ShowTerrainAt(back, 15) or back.GetH(500) != 100.0 or not again.ShowTerrainAt(back, 5) or back.GetH(500) != 0.0:
+		return fail("reabrir: o relevo de 15 é 100 m e o de antes de tudo é o original")
+	again.Close()
+	ok("A06: fechar e reabrir devolve os campos e o relevo de cada data")

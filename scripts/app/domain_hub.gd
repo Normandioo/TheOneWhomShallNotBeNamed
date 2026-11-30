@@ -646,6 +646,7 @@ func set_time(t: int) -> void:
 		return
 	has_clock = true
 	shown_t = t
+	registry.FieldTime = t  # os campos da ficha valem na data mostrada
 	_pending = true
 	if _current != 0 and sheet.visible:
 		var texts := {}

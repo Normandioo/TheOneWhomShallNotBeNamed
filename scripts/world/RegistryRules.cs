@@ -304,8 +304,8 @@ public partial class Registry
             case "const": return (double)n["value"]!;
             case "field":
             {
-                var v = _db.Rows("select v.state, v.num from field_value v join field_def d on d.id = v.field_id where v.entity_id = @0 and d.code = @1",
-                    entity, (string)n["code"]!);
+                var v = _db.Rows("select v.state, v.num from field_value v join field_def d on d.id = v.field_id where v.entity_id = @0 and d.code = @1 and " +
+                    FieldAt("@2"), entity, (string)n["code"]!, t);
                 if (v.Count == 0 || Str(v[0][0]) != "known")
                     throw new ArgumentException($"o campo {Str(_db.Scalar("select label from field_def where code = @0", (string)n["code"]!))} não está preenchido");
                 return Convert.ToDouble(v[0][1]);

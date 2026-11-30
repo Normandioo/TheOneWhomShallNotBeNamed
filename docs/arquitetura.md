@@ -489,9 +489,14 @@ godot --path . -s tests/shot.gd -- <pasta_das_capturas>                         
   que Main mantém no presente; o relógio grava o pendente antes de andar. `TerritoryEditor.show_date` relê as camadas abertas na data
   consultada (os biomas sem versão na data são os do Gleba; o lago muda a água do terreno, e a costa acompanha) e, em consulta, `save`
   não grava nada.
+- **Campos da ficha** (`RegistrySheet.cs`, migração 27): `field_value` ganhou `t` (o valor vale a partir dessa data) e `recorded_at`; o
+  vigente numa data é o último até ela, e apagar grava `unfilled` a partir da data. A ficha lê e grava na data mostrada
+  (`Registry.FieldTime`, que o DomainHub mantém); as regras leem o campo na data em que rodam. Assim o governo (`pais.governo`) e os outros
+  campos mudam no tempo, como nomes, vínculos e população, que já tinham data.
 - **Em consulta o mapa não se edita** (pincéis, pintura de território, desfazer e refazer): editar o passado é uma linha alternativa (A07).
   `Main.refuse_map_edit` avisa na barra do tempo. Os cadastros continuam editáveis na data mostrada, como antes.
-- Teste: `history_suite` (com a cena; avança o relógio, por isso roda por último).
+- Teste: `history_suite` (com a cena; avança o relógio, por isso roda por último): relevo, território e lagos por data, o A06 inteiro
+  (governo, população e relevo em datas distintas) e fechar e reabrir o banco.
 
 ## Calendário e relógio (etapas 1 a 3 do plano `Plano_Calendario_e_Mapas_Dinamicos_Evron.pdf`)
 
