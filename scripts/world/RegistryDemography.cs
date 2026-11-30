@@ -241,7 +241,7 @@ public partial class Registry
         return "";
     }
 
-    /// As cidades com algum mês desatualizado: {place_id, name, month_end (o primeiro), why}. Recalcular a partir do mais antigo resolve.
+    /// As cidades com algum mês desatualizado: {place_id, name, month_start e month_end (o primeiro), why}. Recalcular a partir do mais antigo resolve.
     public Array<Dictionary> DemographyStale()
     {
         var list = new Array<Dictionary>();
@@ -250,7 +250,8 @@ public partial class Registry
             long place = Convert.ToInt64(p[0]);
             var first = Enumerable.Reverse(DemographyHistory(place)).FirstOrDefault(h => (string)h["stale"] != "");
             if (first != null)
-                list.Add(new Dictionary { ["place_id"] = place, ["name"] = Str(p[1]), ["month_end"] = first["month_end"], ["why"] = first["stale"] });
+                list.Add(new Dictionary { ["place_id"] = place, ["name"] = Str(p[1]), ["month_start"] = first["month_start"],
+                                          ["month_end"] = first["month_end"], ["why"] = first["stale"] });
         }
         return list;
     }

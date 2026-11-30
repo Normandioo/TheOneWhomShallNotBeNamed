@@ -128,7 +128,7 @@ static func _time(m) -> Array:
 			"ligue o tempo e pause de novo.", func(): return m.clock.running),
 		step("Velocidade", "Quanto tempo do mundo passa a cada segundo: 1 minuto, 1 hora ou 1 dia.", [these([bar._speed])],
 			"troque a velocidade.", func(): return m.clock.speed),
-		step("Calendário universal", "O relógio abre uma janelinha: consultar uma data (o presente é preservado), avançar até ela, voltar ao presente e ver os marcos.",
+		step("Calendário universal", "O relógio abre uma janelinha: consultar uma data (o presente é preservado), avançar até ela, voltar ao presente e ver os marcos. Consultando uma data, o mapa mostra o relevo, o território e os campos daquela data, e não se edita (nem o desfazer).",
 			[named(block, ["Calendário:"])], "abra a janelinha do relógio.", func(): return bar._window.visible),
 		step("Avançar", "Abre os saltos: +1 hora, +1 dia, +7 dias, +1 mês e +1 ano. Os meses que passam fazem os povoados produzirem.",
 			[named(block, ["Avançar…"])], "abra os saltos de tempo.", Callable()),
@@ -413,7 +413,9 @@ static func _settlements(m) -> Array:
 			[nodes.call(["create_activity"]), these([panel])], "", Callable(), {"prep": open_first}),
 		step("Estoque e detalhes", "O estoque na data mostrada (± Pôr ou tirar lança uma quantidade). Em Detalhes: o nome (o da cidade), a parte da população que trabalha, o alcance e o que o povoado sabe fazer. O ⋯ do alto vê no mapa, move e exclui.",
 			[nodes.call(["stock_title", "menu_button"]), these([panel])], "", Callable(), {"prep": open_first}),
-		step("Ver a produção", "Avance o tempo no alto à direita: a produção acontece a cada mês que passa.", [these([m.tool_panel.time_slot])]),
+		step("Demografia", "Demografia mostra como a população de cada cidade muda a cada mês: nascimentos, mortes, aglomeração perto do teto (a terra em volta e o bioma) e fome, se faltar comida no povoado. Por quê? explica as contas; um número que você der na ficha prevalece. Se algo antes mudou, o aviso oferece Recalcular, com a mesma semente; os parâmetros ficam embaixo.",
+			[these([panel.recipes_button.get_parent()]), these([panel])], "abra a Demografia e volte.", screen, {"prep": list}),
+		step("Ver a produção", "Avance o tempo no alto à direita: a produção e a demografia acontecem a cada mês que passa.", [these([m.tool_panel.time_slot])]),
 	]
 
 

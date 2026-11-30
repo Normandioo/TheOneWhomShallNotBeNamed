@@ -16,7 +16,7 @@ func run() -> void:
 	_territory()
 	_acceptance()
 	_reopen()
-	_demography_on_clock()
+	await _demography_on_clock()
 
 
 ## Um ponto de terra alta, longe da costa.
@@ -236,3 +236,32 @@ func _demography_on_clock() -> void:
 	if main.demography.recompute(month) != 1 or reg.DemographyHistory(city)[0].after != after:
 		return fail("recalcular o mês dá o mesmo número com a mesma semente")
 	ok("demografia no relógio: o mês de Porto Elmar deu %d → %d; recalcular repete" % [5000, after])
+	await _demography_screen(city)
+
+
+## A tela: a Economia → Demografia mostra a cidade com o último mês e o porquê; mudar um parâmetro grava e o desfazer volta.
+func _demography_screen(city: int) -> void:
+	var panel = main.production.panel
+	panel.visible = true
+	panel.demography_requested.emit()
+	if panel.current_screen() != "demografia" or not panel.demography_rows().any(func(r): return r.get_child(0).text.begins_with("Porto Elmar")):
+		return fail("a tela da demografia lista a cidade com população")
+	var reg = main.domains.registry
+	panel.demography_param_set.emit("natalidade", 45.0)
+	if reg.DemographyParams()[0].value != 45.0:
+		return fail("mudar a natalidade na tela grava")
+	main.undo()
+	if reg.DemographyParams()[0].value != 38.0 or panel._param_inputs["natalidade"].value != 38.0:
+		return fail("desfazer volta a natalidade e a tela acompanha")
+	reg.AddEstimate(reg.Create("pais", "Fenda"), city, reg.DemographyHistory(city)[0].month_start, 6000, 6000, "alta", "revisão")
+	main.production.refresh()
+	if not panel.demography_stale.visible or not panel.demography_recompute.visible:
+		return fail("o ponto de partida mudou: a tela avisa e oferece recalcular")
+	await frames(5)
+	await save("demografia")
+	panel.demography_recompute.pressed.emit()
+	if panel.demography_stale.visible or reg.DemographyHistory(city)[0].before != 6000.0:
+		return fail("recalcular pela tela parte do valor novo e tira o aviso")
+	panel.show_screen("lista")
+	panel.visible = false
+	ok("tela da demografia: cidades, porquê, parâmetro com desfazer, aviso de desatualizado e recalcular")

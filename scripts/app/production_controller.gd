@@ -16,6 +16,7 @@ var territories           # as camadas pintadas dos recursos (para achar as áre
 var clock
 var navigate := Callable()  # sai do pincel ou da pintura antes de esperar um clique
 var focus_map := Callable()
+var demography = null      # o DemographyController (recalcular); Main liga
 var create_good := Callable()  # func(nome) -> id: o resource_controller cria o bem (Manufatura), com desfazer
 var settlement_id := 0
 var _return_to_place := false  # a tela de receitas foi aberta de dentro de um povoado
@@ -65,6 +66,17 @@ func setup(domain_hub, settlement_panel, settlement_layer, world_terrain, territ
 		refresh())
 	panel.totals_requested.connect(func() -> void:
 		panel.show_screen("totais")
+		refresh())
+	panel.demography_requested.connect(func() -> void:
+		panel.show_screen("demografia")
+		refresh())
+	panel.demography_param_set.connect(func(key: String, value: float) -> void:
+		hub.record("Mudar parâmetro da demografia", func(): hub.registry.SetDemographyParam(key, value))
+		refresh())
+	panel.demography_recompute_requested.connect(func(from: int) -> void:
+		if demography != null:
+			var n: int = demography.recompute(from)
+			panel.show_message("Recalculados %d meses desde %s." % [n, Calendar.format(from, false)])
 		refresh())
 	panel.picker_requested.connect(func() -> void:
 		panel.show_screen("atividade")
@@ -208,6 +220,12 @@ func refresh() -> void:
 			var countries = territories.layer("pais") if territories != null else null
 			if countries != null:
 				panel.show_totals(hub.registry.StockByCountry(countries, terrain, shown))
+		elif screen == "demografia":
+			var cities: Array = hub.registry.Cities(shown)
+			for c in cities:
+				var past: Array = hub.registry.DemographyHistory(int(c.place_id)).filter(func(h): return int(h.month_end) <= shown)
+				c["last"] = past[0] if not past.is_empty() else {}
+			panel.show_demography(cities, hub.registry.DemographyParams(), hub.registry.DemographyStale())
 	layer.show_items([] if not panel.visible else rows.map(func(s): return {"place_id": int(s.id), "lat": s.lat, "lon": s.lon,
 		"radius_km": 0.0, "color": Color.WHITE if int(s.id) == settlement_id else Color(0.95, 0.85, 0.65), "label": "⌂ " + s.name}))
 

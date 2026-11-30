@@ -328,9 +328,11 @@ func _ready() -> void:
 	production.setup(domains, settlement_panel, globe.settlements, terrain, territories, clock)  # registra-se no relógio
 	production.month_processed.connect(func(_end: int) -> void: resources.refresh())  # a reserva mostrada mudou
 	demography.setup(domains, territories, clock)  # depois da produção: o mês come o que já estava no estoque
+	production.demography = demography
 	demography.month_processed.connect(func(_end: int) -> void:
 		domains.refresh_sheet()
 		production.refresh())
+	commands.applied.connect(func(_cmd: Object) -> void: production.refresh())  # desfazer um parâmetro da demografia relê a tela
 	clock.state_changed.connect(production.refresh)  # o estoque é o da data mostrada: entrar e sair da consulta o muda
 	if domains.usable:
 		generator.setup(resources, resource_panel.generator, terrain)

@@ -519,7 +519,12 @@ godot --path . -s tests/shot.gd -- <pasta_das_capturas>                         
   registros, e o controlador refaz mês a mês até o presente (o calendário é do GDScript).
 - **Relógio:** `demography_controller.gd` é módulo do relógio (passo de 1 dia; calcula na meia-noite do dia 1). Os meses não têm desfazer:
   são histórico, como a produção.
-- Testes: `demography_suite` (sem cena: conta, repetição, fixação, desatualizado, comida, parâmetros) e `history_suite` (o mês pelo relógio).
+- **Tela:** Economia → Demografia (`settlement_panel.gd`, tela `demografia`; o `production_controller` a preenche): cada cidade com a
+  população na data mostrada e o último mês, com "Por quê?" (a explicação gravada); o aviso de desatualizado com "Recalcular desde
+  então"; e, recolhidos, os parâmetros (o bem de comida num menu). Mudar um parâmetro tem desfazer (pelos gatilhos dos cadastros).
+  Tutorial: o passo "Demografia" no tutorial da economia.
+- Testes: `demography_suite` (sem cena: conta, repetição, fixação, desatualizado, comida, parâmetros) e `history_suite` (o mês pelo relógio
+  e a tela, com a captura `demografia`).
 
 ## Calendário e relógio (etapas 1 a 3 do plano `Plano_Calendario_e_Mapas_Dinamicos_Evron.pdf`)
 

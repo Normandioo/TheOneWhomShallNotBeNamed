@@ -16,6 +16,9 @@ signal create_requested(name: String, workers: int)  # lugar novo: o próximo cl
 signal recipes_requested
 signal picker_requested                              # a tela da nova atividade
 signal totals_requested
+signal demography_requested
+signal demography_param_set(key: String, value: float)
+signal demography_recompute_requested(from: int)       # refazer a demografia desde o começo desse mês
 signal new_activity_requested                        # de dentro do povoado: criar uma receita nova e voltar para ele
 signal recipe_saved(id: int, data: Dictionary)       # id 0 = nova
 signal recipe_delete_requested(id: int)
@@ -113,6 +116,13 @@ var recipe_delete: Button
 var new_good: LineEdit              # criar o bem produzido ali mesmo, sem passar pelo painel Recursos
 var totals_box: VBoxContainer
 var totals: Label
+var demography_box: VBoxContainer  # a demografia: as cidades, o desatualizado e os parâmetros
+var demography_cities: VBoxContainer
+var demography_stale: Label
+var demography_recompute: Button
+var demography_params: VBoxContainer
+var _demography_from := 0
+var _param_inputs := {}            # chave -> SpinBox (ou OptionButton, no bem de comida)
 var waiting := false
 var _goods: Array = []             # {id, name, unit} para os menus
 var _recipes: Array = []
@@ -168,6 +178,7 @@ func _init() -> void:
 	_build_picker(box)
 	_build_recipes(box)
 	_build_totals(box)
+	_build_demography(box)
 	show_screen("lista")
 
 
@@ -200,7 +211,10 @@ func _build_list(box: VBoxContainer) -> void:
 	totals_button = _button(foot, "Por país", func() -> void: totals_requested.emit())
 	totals_button.icon = UiIcons.get_icon("population", 16)
 	totals_button.tooltip_text = "O estoque de cada país: a soma dos povoados dentro dele"
-	for b in [recipes_button, totals_button]:
+	var demography_button := _button(foot, "Demografia", func() -> void: demography_requested.emit())
+	demography_button.icon = UiIcons.get_icon("population", 16)
+	demography_button.tooltip_text = "Como a população das cidades muda a cada mês, e por quê"
+	for b in [recipes_button, totals_button, demography_button]:
 		b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 
 
@@ -909,9 +923,88 @@ func show_totals(rows: Array) -> void:
 	totals.text = "Nenhum estoque ainda." if lines.is_empty() else "\n".join(lines)
 
 
+# --- a demografia ------------------------------------------------------------------------------------------------
+
+func _build_demography(box: VBoxContainer) -> void:
+	demography_box = _column(box)
+	_note(demography_box, "A cada mês do calendário, cada cidade com população em número cresce ou encolhe: nascimentos, mortes, "
+		+ "aglomeração perto do teto (a terra em volta e o bioma) e fome, se faltar comida no povoado. Um número que você der na ficha "
+		+ "prevalece sobre o do modelo.").modulate = Color(1, 1, 1, 0.7)
+	demography_stale = _note(demography_box, "")
+	demography_stale.modulate = WARN
+	demography_recompute = _button(demography_box, "Recalcular desde então", func() -> void: demography_recompute_requested.emit(_demography_from))
+	demography_recompute.tooltip_text = "Apaga o que o modelo calculou desse mês em diante e refaz até o presente, com a mesma semente"
+	_section(demography_box, "Cidades · último mês")
+	demography_cities = _column(demography_box)
+	demography_params = _fold(demography_box, "Parâmetros do modelo")
+
+
+## cities: {name, population (NaN = sem número), last ({} = sem mês calculado; senão uma linha de DemographyHistory)}; params:
+## DemographyParams; stale: DemographyStale.
+func show_demography(cities: Array, params: Array, stale: Array) -> void:
+	demography_stale.visible = not stale.is_empty()
+	demography_recompute.visible = not stale.is_empty()
+	if not stale.is_empty():
+		_demography_from = stale.map(func(s): return int(s.month_start)).min()
+		demography_stale.text = "⚠ Desatualizado: " + "; ".join(stale.map(func(s): return "%s (%s)" % [s.name, s.why]))
+	for child in demography_cities.get_children():
+		demography_cities.remove_child(child)
+		child.queue_free()
+	var counted := cities.filter(func(c): return not is_nan(c.population))
+	if counted.is_empty():
+		_note(demography_cities, "Nenhuma cidade com população em número. Dê a população na ficha do país (Lugares, ✎).")
+	for c in counted:
+		var card := _column(demography_cities)
+		var last: Dictionary = c.last
+		var change := ""
+		if not last.is_empty():
+			var d: float = last.after - last.before
+			change = "  (%s%s no último mês%s)" % ["+" if d >= 0 else "−", _number(absf(d)), ", fixado" if last.status == "fixado" else ""]
+		_label(card, "%s — %s pessoas%s" % [c.name, _number(c.population), change])
+		if not last.is_empty():
+			var why := _note(card, last.note)
+			why.modulate = Color(1, 1, 1, 0.7)
+			why.hide()
+			var toggle := _button(card, "Por quê?", func() -> void: why.visible = not why.visible)
+			toggle.flat = true
+			toggle.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
+	if _param_inputs.is_empty():
+		for p in params:
+			var row := _row(demography_params)
+			var caption := _label(row, "%s (%s)" % [p.label, p.unit])
+			caption.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+			caption.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+			var key: String = p.key
+			if key == "comida_bem":
+				var menu := OptionButton.new()
+				menu.accessibility_name = p.label
+				row.add_child(menu)
+				menu.item_selected.connect(func(i: int) -> void: demography_param_set.emit(key, float(menu.get_item_id(i))))
+				_param_inputs[key] = menu
+			else:
+				var spin := _spin(row, 0.0, 100000.0, 0.01, p.label)
+				spin.value_changed.connect(func(v: float) -> void: demography_param_set.emit(key, v))
+				_param_inputs[key] = spin
+	for p in params:
+		var input = _param_inputs.get(p.key)
+		if input is SpinBox:
+			input.set_value_no_signal(float(p.value))
+		elif input is OptionButton:
+			input.clear()
+			input.add_item("Nenhum", 0)
+			for g in _goods:
+				input.add_item(_good_label(g), int(g.id))
+			input.select(maxi(0, input.get_item_index(int(p.value))))
+
+
+## As linhas das cidades (para os testes e o tutorial).
+func demography_rows() -> Array:
+	return demography_cities.get_children()
+
+
 # --- telas -------------------------------------------------------------------------------------------------------
 
-## "lista", "novo", "povoado", "atividade", "receitas" ou "totais".
+## "lista", "novo", "povoado", "atividade", "receitas", "totais" ou "demografia".
 func show_screen(screen: String) -> void:
 	list_box.visible = screen == "lista"
 	new_box.visible = screen == "novo"
@@ -919,6 +1012,7 @@ func show_screen(screen: String) -> void:
 	picker_box.visible = screen == "atividade"
 	recipes_box.visible = screen == "receitas"
 	totals_box.visible = screen == "totais"
+	demography_box.visible = screen == "demografia"
 	back_button.visible = screen != "lista"
 	menu_button.visible = screen == "povoado"
 	match screen:
@@ -938,10 +1032,12 @@ func show_screen(screen: String) -> void:
 			title.text = "RECEITAS"
 		"totais":
 			title.text = "POR PAÍS"
+		"demografia":
+			title.text = "DEMOGRAFIA"
 
 
 func current_screen() -> String:
-	for pair in [[list_box, "lista"], [new_box, "novo"], [place_box, "povoado"], [picker_box, "atividade"], [recipes_box, "receitas"], [totals_box, "totais"]]:
+	for pair in [[list_box, "lista"], [new_box, "novo"], [place_box, "povoado"], [picker_box, "atividade"], [recipes_box, "receitas"], [totals_box, "totais"], [demography_box, "demografia"]]:
 		if pair[0].visible:
 			return pair[1]
 	return ""
