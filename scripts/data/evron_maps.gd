@@ -55,12 +55,6 @@ static func load_layer(file: String) -> Image:
 	return Image.load_from_file(ProjectSettings.globalize_path(directory() + file))
 
 
-## Altitude em metros na direção n, lida do mesmo mapa que o shader usa.
-static func height_at(img: Image, n: Vector3) -> float:
-	var p := EvronGeo.pixel(n, img.get_size())
-	return img.get_pixel(p.x, p.y).r
-
-
 ## Índice espacial e trechos dos rios em texels RGBA float32 (tools/build_indexed_rivers.py).
 static func load_satellite_rivers() -> Image:
 	var file := FileAccess.open(directory() + "rivers_indexed.rgbaf", FileAccess.READ)

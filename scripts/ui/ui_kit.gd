@@ -147,28 +147,6 @@ static func dock_style(side: int, horizontal := 12, vertical := 10) -> StyleBoxF
 	return dock
 
 
-## As barras de cima e de baixo, em toda a largura: divisória só do lado de dentro (em cima: embaixo; embaixo: em cima).
-static func bar_style(side: int, color := FRAME) -> StyleBoxFlat:
-	var bar := _surface(BAR, color, 14, 6)
-	bar.set_border_width_all(0)
-	bar.set_border_width(side as Side, 1)
-	bar.set_corner_radius_all(0)
-	return bar
-
-
-## A placa da data, pendurada no topo ao centro: sem borda em cima, cantos de baixo arredondados.
-static func plate_style() -> StyleBoxFlat:
-	var plate := _surface(Color("#1b3038f5"), FRAME, 14, 8)
-	plate.border_width_top = 0
-	plate.corner_radius_top_left = 0
-	plate.corner_radius_top_right = 0
-	plate.corner_radius_bottom_left = 10
-	plate.corner_radius_bottom_right = 10
-	plate.shadow_color = Color(0, 0, 0, 0.45)
-	plate.shadow_size = 6
-	return plate
-
-
 ## O cabeçalho da ficha: a cor do cadastro bem escurecida, com a linha de destaque embaixo.
 static func banner_style(base: Color) -> StyleBoxFlat:
 	var banner := _surface(base.darkened(0.7), FRAME, 12, 10)

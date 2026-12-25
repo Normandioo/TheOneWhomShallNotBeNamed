@@ -16,9 +16,6 @@ public partial class RecordEdit : RefCounted
     /// Memória aproximada no histórico, em bytes.
     public long Bytes { get; private set; }
 
-    /// Tabelas tocadas (para quem precisa saber o que recarregar).
-    public string[] Tables() => [.. new SortedSet<string>(_undo.ConvertAll(c => c.Table))];
-
     public RecordEdit() { }  // o Godot exige um construtor sem parâmetros
 
     internal RecordEdit(Registry registry, List<Change> changes)
