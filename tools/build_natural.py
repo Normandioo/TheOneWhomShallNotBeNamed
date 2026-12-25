@@ -364,7 +364,7 @@ def fields():
 
 
 def coast_patch(land):
-    """Etapa 3 do plano de costa (docs/coast_proto/relatorio.md), só no recorte "continental" por enquanto:
+    """Etapa 3 do plano de costa (docs/estudos/costa/relatorio.md), só no recorte "continental" por enquanto:
     fora dele, devolve exatamente blur(land, 2) como antes. Dentro, troca a máscara quadriculada por uma
     versão corrigida (tools/coast_fix.fix_coast, numa grade 4x mais fina) reamostrada para a grade nativa como
     fração de terra (não 0/1): a costa ganha forma nova sem que o resto do planeta mude um pixel.

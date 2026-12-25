@@ -1,4 +1,4 @@
-"""Os métodos de pincel de terreno comparados no estudo (docs/pesquisa-pinceis). Tudo em NumPy, sem dependências extras.
+"""Os métodos de pincel de terreno comparados no estudo (docs/estudos/pinceis). Tudo em NumPy, sem dependências extras.
 
 Convenções: o terreno é uma grade N x N de alturas em metros; cada célula tem CELL_KM de lado. O "traço" do pincel é uma
 máscara 0..1 (peso do pincel: 1 no eixo do traço, 0 na borda). Todos os métodos recebem a mesma base e a mesma máscara,

@@ -1,5 +1,5 @@
 """Reconstrução de costa validada (docs/plano_correcao_costas: etapas 1-2, ver tools/coast_prototype.py para o
-protótipo e docs/coast_proto/relatorio.md para os números). Usado por build_natural.py (etapa 3: só num recorte,
+protótipo e docs/estudos/costa/relatorio.md para os números). Usado por build_natural.py (etapa 3: só num recorte,
 não no planeta inteiro ainda) e por coast_prototype.py (o protótipo original, que continua funcionando sozinho).
 
 Método: suaviza um campo de distância com sinal (positivo em terra) com um desfoque gaussiano e re-corta em

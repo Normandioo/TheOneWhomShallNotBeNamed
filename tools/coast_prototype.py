@@ -1,6 +1,6 @@
 """Protótipo regional da correção de costa (docs/plano_correcao_costas/Plano_Correcao_Costas_e_Batimetria_Evron.pdf,
 etapas 1 e 2 — diagnóstico e protótipo regional). NÃO toca no planeta, no shader nem em natural.png: só lê
-data/evron/Landmask.png (intocado) e escreve relatório e imagens em docs/coast_proto/.
+data/evron/Landmask.png (intocado) e escreve relatório e imagens em docs/estudos/costa/.
 
 Diagnóstico (etapa 1): a costa visual vem do alfa de natural.png, derivado de Landmask.png com um blur de 1-2
 células e, nesta branch, um warp próprio (tools/build_natural.py: COAST_WARP_PX) — mas a MÁSCARA usada ali é a
@@ -17,7 +17,7 @@ skimage) entra só para desenhar a linha de comparação sobre as imagens, como 
 Para cada recorte: extrai o contorno original, gera a versão suavizada em duas intensidades (deslocamento médio
 alvo de 0,25 e 0,5 pixel da fonte), valida área e conectividade (ilhas, estreitos) e salva capturas comparáveis.
 
-Saída: docs/coast_proto/<recorte>/{original,d025,d05,diff025,diff05}.png + docs/coast_proto/relatorio.md
+Saída: docs/estudos/costa/<recorte>/{original,d025,d05,diff025,diff05}.png + docs/estudos/costa/relatorio.md
 Rodar: python tools/coast_prototype.py
 """
 import os
@@ -30,7 +30,7 @@ from skimage import measure
 import coast_fix
 
 D = "data/evron"
-OUT = "docs/coast_proto"
+OUT = "docs/estudos/costa"
 SW, SH = 4096, 2048
 MARGIN = 24  # px de contexto em volta do recorte, descartados ao final (seção 4 do plano)
 UPSAMPLE = 4  # 0,25 px da fonte (~2,4 km) é menor que 1 px da própria grade: sem isso, nenhum deslocamento abaixo
