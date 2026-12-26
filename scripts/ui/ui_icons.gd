@@ -16,8 +16,20 @@ const PATHS := {
 	"play": "M7 4l13 8-13 8z",
 	"pause": "M7 4h4v16H7z M13 4h4v16h-4z",
 	"clock": "M12 3a9 9 0 1 0 0 18a9 9 0 1 0 0-18Z M12 7v5l3 2",
+	"menu": "M4 6h16 M4 12h16 M4 18h16",
 	"plus": "M12 5v14 M5 12h14",
 	"close": "M18 6 6 18 M6 6l12 12",
+	"copy": "M9 9h11v11H9z M5 15H4V4h11v1",
+	"restore": "M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8 M3 3v5h5",
+	"minimize": "M5 18h14",
+	"minus": "M5 12h14",
+	"box_on": "M4 4h16v16H4z M8 12l3 3 5-6",
+	"box_off": "M4 4h16v16H4z",
+	"radio_on": "M12 4a8 8 0 1 0 0 16a8 8 0 1 0 0-16Z M12 10a2 2 0 1 0 0 4a2 2 0 1 0 0-4Z",
+	"radio_off": "M12 4a8 8 0 1 0 0 16a8 8 0 1 0 0-16Z",
+	"knob": "M12 5a7 7 0 1 0 0 14a7 7 0 1 0 0-14Z M12 7a5 5 0 1 0 0 10a5 5 0 1 0 0-10Z M12 9a3 3 0 1 0 0 6a3 3 0 1 0 0-6Z M12 11a1 1 0 1 0 0 2a1 1 0 1 0 0-2Z",
+	"chevron_right": "m9 6 6 6-6 6",
+	"trash": "M3 6h18 M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6 M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2 M10 11v6 M14 11v6",
 	"chevron_up": "m6 15 6-6 6 6",
 	"chevron_down": "m6 9 6 6 6-6",
 	"chevron_left": "m15 18-6-6 6-6",
@@ -55,7 +67,7 @@ const PATHS := {
 	"mountains": "M8 3l4 8 5-5 5 15H2L8 3z",
 	"erosion": "M12.8 19.6A2 2 0 1 0 14 16H2 M17.5 8a2.5 2.5 0 1 1 2 4H2 M9.8 4.4A2 2 0 1 1 11 8H2",
 	"valley": "M2 6l10 12L22 6",
-	"more": "M5 12h.01 M12 12h.01 M19 12h.01",
+	"more": "M4 12a1 1 0 1 0 2 0a1 1 0 1 0-2 0 M11 12a1 1 0 1 0 2 0a1 1 0 1 0-2 0 M18 12a1 1 0 1 0 2 0a1 1 0 1 0-2 0",
 	"check": "M20 6 9 17l-5-5",
 	"merge": "M18 15a3 3 0 1 0 0 6a3 3 0 1 0 0-6Z M6 3a3 3 0 1 0 0 6a3 3 0 1 0 0-6Z M6 21V9a9 9 0 0 0 9 9",
 	"upload": "M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4 M17 8l-5-5-5 5 M12 3v12",
@@ -76,13 +88,13 @@ static var _cache := {}
 
 
 ## O ícone `name` com `size` pixels de lado, em branco. Nome que não existe devolve null.
-static func get_icon(name: String, size := 20) -> Texture2D:
-	var key := "%s@%d" % [name, size]
+static func get_icon(name: String, size := 20, color := "#ffffff") -> Texture2D:
+	var key := "%s@%d%s" % [name, size, color]
 	if _cache.has(key):
 		return _cache[key]
 	if not PATHS.has(name):
 		return null
-	var svg := '<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="#ffffff" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="%s"/></svg>' % PATHS[name]
+	var svg := '<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="%s" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="%s"/></svg>' % [color, PATHS[name]]
 	var image := Image.new()
 	if image.load_svg_from_string(svg, size / 24.0) != OK:
 		return null

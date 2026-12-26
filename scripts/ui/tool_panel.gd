@@ -1,6 +1,6 @@
 extends PanelContainer
-## As ferramentas e os comandos do mundo. Este painel é a barra de baixo ao centro (Navegar, Território, Relevo, desfazer e refazer);
-## ele monta também o bloco do alto à direita (world_block: o tempo, a busca, os Registros e o menu Mundo), o par "salvo / contagem" que
+## As ferramentas e os comandos do mundo. Este painel é a barra de baixo ao centro (Navegar, Território, Relevo, Criar, desfazer e refazer);
+## ele monta também o bloco do alto à direita (world_block: o tempo), o fim do menu do alto (menu_items), o aviso de "salvo" que
 ## vai para a barra de estado (status_items) e a barra dos pincéis de relevo (edit_bar), que só aparece com a ferramenta ativa.
 ## Só mostra e pede: avisa por sinais, e a pilha de comandos diz o que dá para desfazer.
 
@@ -14,6 +14,7 @@ signal territory_requested     # o modo Território: pintar o cadastro aberto na
 signal radius_changed(km: float)
 signal strength_changed(value: float)
 signal roughness_changed(value: float)
+signal create_requested(what: String)  # uma chave de CREATE
 signal undo_requested
 signal redo_requested
 signal export_requested
@@ -25,13 +26,12 @@ signal relief_tutorial_requested  # o botão "?" da barra de relevo
 signal data_paint_requested(level: String, category: int)
 signal flat_toggled(on: bool)   # globo ou mapa plano
 signal ruler_toggled(on: bool)  # a régua de distâncias  # pintar lagos ou biomas (TerritoryEditor.DATA_LEVELS)
-signal chronicle_requested     # o botão Crônica: abre ou fecha a lista dos acontecimentos
-signal registry_requested      # o botão Registros: abre ou fecha a árvore de todos os cadastros
 signal resources_toggled(open: bool)  # o painel de recursos
 signal settlements_toggled(open: bool)  # o painel dos povoados (produção)
 
 const NAVIGATE := -1
-const BLOCK_WIDTH := 500
+## O menu Criar: [nome, chave]
+const CREATE := [["País, província ou área no mapa…", "area"], ["Cidade…", "cidade"], ["Recurso…", "recurso"], ["Acontecimento…", "acontecimento"], ["Outro cadastro…", "outro"]]
 const BRUSH_ICONS := ["raise", "lower", "level", "smooth", "mountains", "erosion", "valley", "geology", "hydrology"]
 
 var radius: HSlider
@@ -42,8 +42,9 @@ var flat_toggle: Button
 var ruler_toggle: Button
 var edit_bar: PanelContainer  # embaixo, ao centro: o main a põe no HUD
 var world_block: PanelContainer  # no alto à direita: o main o põe no HUD
-var chronicle_button: Button      # "Crônica", no bloco do alto à direita
-var status_items: HBoxContainer  # "salvo" e a contagem: o main põe na barra de estado
+var menu_items: HBoxContainer  # a busca, o menu Mundo e a ajuda: o main os encaixa no menu do alto
+var _compact := false
+var status_items: HBoxContainer  # "salvo": o main põe na barra de estado
 var time_slot: VBoxContainer     # onde a barra de tempo é encaixada, no alto do world_block
 var _buttons: Array[Button] = []
 var _undo: Button
@@ -57,13 +58,12 @@ var _navigate: Button
 var resources_toggle: Button
 var settlements_toggle: Button
 var _saved: Label
-var _counts: Label
 var _workspace: HBoxContainer
 var _territory_active := false
 
 
 func _init(radius_km: float, strength_m: float, roughness_value := 0.5) -> void:
-	add_theme_stylebox_override("panel", UiKit.metal_style(Color("#1b262a"), 6, 5))
+	add_theme_stylebox_override("panel", UiKit.bar_style(6, 5))
 	resized.connect(func() -> void: size = get_combined_minimum_size())
 	_workspace = HBoxContainer.new()
 	_workspace.add_theme_constant_override("separation", 4)
@@ -83,9 +83,18 @@ func _init(radius_km: float, strength_m: float, roughness_value := 0.5) -> void:
 			tool_selected.emit(0)
 		else:
 			tool_selected.emit(NAVIGATE))
+	var create := MenuButton.new()
+	create.text = "Criar"
+	create.icon = UiIcons.get_icon("plus", 16)
+	create.flat = false
+	create.tooltip_text = "Criar um país, uma cidade, um recurso, um acontecimento…"
+	for item in CREATE:
+		create.get_popup().add_item(item[0])
+	create.get_popup().index_pressed.connect(func(i: int) -> void: create_requested.emit(CREATE[i][1]))
+	_workspace.add_child(create)
 	_workspace.add_child(VSeparator.new())
-	_undo = _icon_button("undo", "Desfazer", undo_requested)
-	_redo = _icon_button("redo", "Refazer", redo_requested)
+	_undo = _history_button("undo", "Desfazer", undo_requested)
+	_redo = _history_button("redo", "Refazer", redo_requested)
 	_workspace.add_child(VSeparator.new())
 	flat_toggle = _mode("Mapa plano", "world", "Mapa plano: as mesmas camadas, cadastros e coordenadas num mapa equiretangular · M")
 	flat_toggle.toggled.connect(flat_toggled.emit)
@@ -95,10 +104,18 @@ func _init(radius_km: float, strength_m: float, roughness_value := 0.5) -> void:
 	resources_toggle = _hidden_toggle(resources_toggled)
 	settlements_toggle = _hidden_toggle(settlements_toggled)
 	_build_world_block()
+	_build_menu_items()
 	_build_status()
 	_build_edit_bar(radius_km, strength_m, roughness_value)
 	_show_values()
 	show_history(false, false, "", "")
+
+
+## Em janela estreita, só os nomes: a barra cabe ao lado dos modos de mapa.
+func set_compact(compact: bool) -> void:
+	if compact != _compact:
+		_compact = compact
+		UiKit.compact_buttons(_workspace, compact)
 
 
 func _hidden_toggle(signal_to: Signal) -> Button:
@@ -112,38 +129,25 @@ func _hidden_toggle(signal_to: Signal) -> Button:
 
 func _build_world_block() -> void:
 	world_block = PanelContainer.new()
-	world_block.add_theme_stylebox_override("panel", UiKit.metal_style(Color("#1b262a"), 8, 6))
-	world_block.custom_minimum_size = Vector2(BLOCK_WIDTH, 0)
+	world_block.add_theme_stylebox_override("panel", UiKit.bar_style(8, 6))
 	var shrink := func() -> void: world_block.size = world_block.get_combined_minimum_size()
 	world_block.resized.connect(shrink)
 	world_block.minimum_size_changed.connect(shrink)  # um aviso recém-mostrado ainda não tem largura e pede altura demais por um quadro
-	var box := VBoxContainer.new()
-	box.add_theme_constant_override("separation", 6)
-	world_block.add_child(box)
 	time_slot = VBoxContainer.new()
-	box.add_child(time_slot)
-	var row := HBoxContainer.new()
-	row.add_theme_constant_override("separation", 6)
-	box.add_child(row)
+	world_block.add_child(time_slot)
+
+
+func _build_menu_items() -> void:
+	menu_items = HBoxContainer.new()
+	menu_items.add_theme_constant_override("separation", 4)
+	var row := menu_items
 	var search := Button.new()
-	search.text = "Buscar…    Ctrl F"
+	search.text = "Buscar"
 	search.icon = UiIcons.get_icon("search", 16)
-	search.alignment = HORIZONTAL_ALIGNMENT_LEFT
-	search.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	search.clip_text = true
+	search.custom_minimum_size.y = 36
 	search.tooltip_text = "Buscar entidades, lugares e nomes · Ctrl+F"
 	search.pressed.connect(func() -> void: search_requested.emit())
 	row.add_child(search)
-	var registry := Button.new()
-	registry.text = "Lista geral"
-	registry.tooltip_text = "Todos os cadastros do mundo, por tipo · O"
-	registry.pressed.connect(func() -> void: registry_requested.emit())
-	row.add_child(registry)
-	chronicle_button = Button.new()
-	chronicle_button.text = "Crônica"
-	chronicle_button.tooltip_text = "O que aconteceu no mundo: guerras, tratados, coroações… por data"
-	chronicle_button.pressed.connect(func() -> void: chronicle_requested.emit())
-	row.add_child(chronicle_button)
 	var world := MenuButton.new()  # o mundo como um todo: o que o configura, exportar e importar
 	world.text = "Mundo"
 	world.flat = false
@@ -176,12 +180,8 @@ func _build_status() -> void:
 	status_items = HBoxContainer.new()
 	status_items.add_theme_constant_override("separation", 16)
 	_saved = Label.new()
-	_saved.add_theme_font_size_override("font_size", 13)
+	_saved.add_theme_font_size_override("font_size", 14)
 	status_items.add_child(_saved)
-	_counts = Label.new()
-	_counts.add_theme_font_size_override("font_size", 13)
-	_counts.add_theme_color_override("font_color", UiKit.MUTED)
-	status_items.add_child(_counts)
 	show_saved(true)
 
 
@@ -197,11 +197,10 @@ func _mode(label: String, icon_name: String, tip: String) -> Button:
 	return b
 
 
-func _icon_button(icon_name: String, tip: String, signal_to: Signal) -> Button:
+func _history_button(icon_name: String, label: String, signal_to: Signal) -> Button:
 	var b := Button.new()
-	b.icon = UiIcons.get_icon(icon_name, 18)
-	b.tooltip_text = tip
-	b.flat = true
+	b.icon = UiIcons.get_icon(icon_name, 16)
+	b.text = label
 	b.pressed.connect(signal_to.emit)
 	_workspace.add_child(b)
 	return b
@@ -218,7 +217,7 @@ func _build_edit_bar(radius_km: float, strength_m: float, roughness_value: float
 	var head := HBoxContainer.new()
 	box.add_child(head)
 	var title := Label.new()
-	title.text = "RELEVO"
+	title.text = "Relevo"
 	UiKit.style_heading(title)
 	title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	head.add_child(title)
@@ -294,12 +293,7 @@ func show_territory_editing(active: bool) -> void:
 ## "Salvo" ou "Alterações pendentes" (o Main avisa depois de gravar e quando algo muda).
 func show_saved(saved: bool) -> void:
 	_saved.text = "● Salvo" if saved else "● Alterações pendentes"
-	_saved.add_theme_color_override("font_color", Color("#7fb37a") if saved else Color("#e3a33b"))
-
-
-## O resumo do mundo ("4 países · 31 cadastros").
-func show_counts(text: String) -> void:
-	_counts.text = text
+	_saved.add_theme_color_override("font_color", UiKit.OK_INK if saved else UiKit.WARN_INK)
 
 
 func show_history(can_undo: bool, can_redo: bool, undo_name: String, redo_name: String) -> void:

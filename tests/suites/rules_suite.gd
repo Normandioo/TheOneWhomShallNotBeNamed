@@ -72,6 +72,7 @@ func _ui() -> void:
 	if panel._result_rows.size() != 1 or panel._result_rows[0].value != 200.0:
 		return fail("executar na data mostrada dá 200: %s" % [panel._result_rows])
 	hub.open(castle)
+	hub.sheet.show_page("Ficha")
 	panel.mode_requested.emit(panel._rule_ids[0], "toggle")  # manual -> automático
 	if reg.Rules()[0].mode != "automatico" or not _sheet_text(hub).contains("= 200 pela regra"):
 		return fail("no modo automático a ficha mostra o valor calculado na data mostrada: " + _sheet_text(hub).replace("
@@ -99,7 +100,7 @@ func _ui() -> void:
 
 func _sheet_text(hub) -> String:
 	var out := ""
-	var stack: Array = [hub.sheet]
+	var stack: Array = [hub.sheet.page_windows["Ficha"]]
 	while not stack.is_empty():
 		var n: Node = stack.pop_back()
 		if n is Label:

@@ -53,12 +53,13 @@ func run() -> void:
 	var aren: int = hub.registry.Create("pais", "Aren")
 	hub.open(aren)
 	await frames(2)
-	await send(key(KEY_ESCAPE))  # fecha a janela
-	if options.visible or main.windows.window_open():
-		return fail("o primeiro Esc só fecha a janela")
-	await send(key(KEY_ESCAPE))  # tira a seleção
-	if options.visible or hub.current() != 0:
-		return fail("o segundo Esc só tira a seleção")
+	hub.sheet.show_page("Povo")
+	await send(key(KEY_ESCAPE))  # fecha a janela da frente
+	if options.visible or not hub.sheet.visible or hub.sheet.is_page_open("Povo") or hub.current() != aren:
+		return fail("o primeiro Esc só fecha a janela da frente")
+	await send(key(KEY_ESCAPE))  # fecha a ficha e tira a seleção
+	if options.visible or main.windows.window_open() or hub.current() != 0:
+		return fail("o segundo Esc fecha a ficha e tira a seleção")
 	main._open_config("opcoes")
 	if not options.visible:
 		return fail("o menu Mundo abre as opções")
@@ -124,7 +125,7 @@ func run() -> void:
 	await frames(3)
 	if overlay.asking or overlay.steps.size() != 8:
 		return fail("sim: 8 passos (%d)" % overlay.steps.size())
-	if not await _walk("básico", [1, 2, 3, 4, 5, 6]):
+	if not await _walk("básico", [2, 3, 4, 5, 6]):
 		return
 	if overlay.visible or not settings.value("tutorial_asked") or tutorials.current != "":
 		return fail("concluir fecha e marca o tutorial como perguntado")
@@ -212,34 +213,66 @@ func run() -> void:
 	options.close()
 	tutorials.request("basico")
 	await frames(4)
-	if not await _walk("básico em 1280", [1, 2, 3, 4, 5]):
+	if not await _walk("básico em 1280", [2, 3, 4, 5]):
 		return
 	tree.root.size = before
 	await frames(4)
 	ok("1280 × 720: menu e tutorial cabem")
 
-	# A sessão é lembrada: o alto, as sobreposições e o modo de mapa.
+	# A sessão é lembrada: o menu, as sobreposições e o modo de mapa.
 	settings.load_from(path)
 	DirAccess.remove_absolute(path)
 	settings.load_from(path)
-	main.top_hud.set_minimized(true)
+	main.top_hud.set_minimized(false)
 	main._presence.rivers_check.set_pressed_no_signal(true)
 	main._presence.names_check.button_pressed = false
 	main.territories.show_level("cultura")
 	main._remember_session()
 	var kept = UserSettings.new()
 	kept.load_from(path)
-	if not kept.value("hud_minimized") or kept.value("country_names") or not kept.value("rivers") or kept.value("map_level") != "cultura":
-		return fail("a sessão lembrada: %s %s %s %s" % [kept.value("hud_minimized"), kept.value("country_names"), kept.value("rivers"), kept.value("map_level")])
-	main.top_hud.set_minimized(false)
+	if not kept.value("menu_open") or kept.value("country_names") or not kept.value("rivers") or kept.value("map_level") != "cultura":
+		return fail("a sessão lembrada: %s %s %s %s" % [kept.value("menu_open"), kept.value("country_names"), kept.value("rivers"), kept.value("map_level")])
+	main.top_hud.set_minimized(true)
 	main._presence.names_check.button_pressed = true
 	main.territories.show_level("pais")
 	main._restore_session()
 	await frames(3)
-	if not main.top_hud.minimized or main._presence.names_check.button_pressed or main.territories.territory_level != "cultura":
-		return fail("restaurar a sessão: alto %s, nomes %s, nível %s" % [main.top_hud.minimized, main._presence.names_check.button_pressed, main.territories.territory_level])
+	if main.top_hud.minimized or main._presence.names_check.button_pressed or main.territories.territory_level != "cultura":
+		return fail("restaurar a sessão: menu fechado %s, nomes %s, nível %s" % [main.top_hud.minimized, main._presence.names_check.button_pressed, main.territories.territory_level])
 	settings.path = ""
-	ok("a sessão é lembrada: alto minimizado, sobreposições e modo de mapa")
+	ok("a sessão é lembrada: menu aberto, sobreposições e modo de mapa")
+
+	await _night(options, hub)
+
+
+## O modo noturno troca na hora o que já está na tela, vale para o que abre depois e volta ao claro sem deixar resto.
+func _night(options, hub) -> void:
+	var UiKit = preload("res://scripts/ui/ui_kit.gd")
+	hub.open(hub.registry.Create("pais", "Noite"))
+	await frames(3)
+	var label: Label = hub.sheet._title
+	var frame := func() -> Color: return hub.sheet.get_theme_stylebox("panel").bg_color
+	var day := [frame.call(), label.get_theme_color("font_color"), main.hud.theme.get_color("font_color", "Label")]
+	main.settings.set_value("tooltips", false)
+	options.open("tela")
+	var pick: OptionButton = options.controls["theme"]
+	for wanted in ["noturna", "clara"]:
+		for i in pick.item_count:
+			if pick.get_item_metadata(i) == wanted:
+				pick.select(i)
+				pick.item_selected.emit(i)
+		await frames(2)
+		var now := [frame.call(), label.get_theme_color("font_color"), main.hud.theme.get_color("font_color", "Label")]
+		if wanted == "clara" and (now != day or UiKit.night):
+			return fail("voltar ao claro deixa tudo como era: %s, era %s" % [now, day])
+		if wanted == "noturna" and (not UiKit.night or now[0].get_luminance() > 0.2 or now[1].get_luminance() < 0.3 or now[2].get_luminance() < 0.6):
+			return fail("no noturno o fundo é escuro e a letra clara: %s" % [now])
+		if not main.hud.theme.get_stylebox("panel", "TooltipPanel") is StyleBoxEmpty:
+			return fail("trocar a aparência não liga as dicas desligadas")
+	main.settings.set_value("tooltips", true)
+	options.close()
+	hub.deselect()
+	ok("modo noturno: troca na hora, volta igual e respeita as dicas desligadas")
 
 
 ## Percorre os passos abertos conferindo que o cartão fica na tela e que os passos de `marked` têm um destaque visível; conclui no fim.

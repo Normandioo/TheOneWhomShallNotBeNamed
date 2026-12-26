@@ -79,6 +79,12 @@ static func format(t: int, with_time := true) -> String:
 	return s
 
 
+## A data curta das tabelas: "20 jul 96".
+static func short(t: int) -> String:
+	var d := from_seconds(t)
+	return "%d %s %d" % [d["day"], MONTH_NAMES[d["month"] - 1].left(3), d["year"]]
+
+
 ## Divisão de inteiros arredondada para baixo (o "/" do GDScript arredonda para zero).
 static func floordiv(a: int, b: int) -> int:
 	return (a - posmod(a, b)) / b

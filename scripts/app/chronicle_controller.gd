@@ -20,7 +20,6 @@ func setup(domain_hub, chronicle_panel, world_clock) -> void:
 		return
 	for picker in [panel.filter_country, panel.form_country]:
 		picker.lookup = hub.sheet.lookup
-	panel.closed.connect(func() -> void: set_open(false))
 	panel.filters_changed.connect(refresh)
 	panel.new_requested.connect(func() -> void:
 		open_draft({"title": "", "kind": "", "from": hub.shown_t, "to": hub.shown_t, "text": "", "countries": []}))
@@ -51,6 +50,8 @@ func setup(domain_hub, chronicle_panel, world_clock) -> void:
 	panel.cancel_requested.connect(cancel_click)
 	if hub.commands != null:
 		hub.commands.applied.connect(func(_cmd: Object) -> void: refresh())
+		hub.commands.changed.connect(_show_in_sheet)
+	hub.sheet_loaded.connect(func(_sheet: Dictionary, _geo: Dictionary) -> void: _show_in_sheet())
 
 
 func set_open(open: bool) -> void:
@@ -62,6 +63,20 @@ func set_open(open: bool) -> void:
 		cancel_click()
 	panel.visible = open
 	refresh()
+
+
+## Abre a lista só com os acontecimentos de um país.
+func open_for(country_id: int) -> void:
+	set_open(true)
+	panel.show_list()
+	panel._filter_country(country_id, hub.registry.Name(country_id))
+
+
+## A linha Crônica da ficha de um país.
+func _show_in_sheet() -> void:
+	var id: int = hub.current()
+	if hub.usable and id != 0 and String(hub.registry.Kind(id)) == "pais":
+		hub.sheet.overview.show_events(hub.registry.Chronicle(id, "", panel.ALWAYS, panel.FOREVER, panel.LIMIT))
 
 
 ## Relê a lista com os filtros (mesmo com o formulário na frente dela, que não muda).
@@ -87,9 +102,9 @@ func _save(e: Dictionary) -> void:
 	if id == null:  # o C# recusou: o formulário fica como está
 		panel.show_message("Não deu para gravar: um dos países ou o próprio acontecimento pode ter sido apagado.")
 		return
-	panel.open_event(int(id))
 	panel.show_list()
 	refresh()
+	panel.open_event(int(id))
 
 
 ## Um clique no globo em n. true = era da crônica (o lugar do acontecimento).

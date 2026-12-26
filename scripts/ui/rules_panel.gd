@@ -10,12 +10,11 @@ const CMPS := ["gt", "ge", "lt", "le", "eq", "ne"]
 const MODES := ["manual", "automatico", "desativado"]
 const MODE_LABEL := {"manual": "manual", "automatico": "automática: a ficha mostra o valor", "desativado": "desativada"}
 const MAX_DEPTH := 24
-const PORT := Color(0.55, 0.85, 1.0)
 const NODE_TITLE := {"const": "Número", "field": "Campo", "links": "Vínculos vigentes", "population": "População", "area": "Área (km²)",
 	"distance": "Distância (km) até", "math": "Operação", "if": "Se", "result": "Resultado"}
 const LEAVES := ["const", "field", "links", "population", "area", "distance"]
 # O título de cada tipo de nó: entradas em azul, cálculos em vinho, o resultado em verde.
-const NODE_COLOR := {"input": Color("#1b3a48"), "calc": Color("#4a2e30"), "result": Color("#25402f")}
+const NODE_COLOR := {"input": Color("#c9dcea"), "calc": Color("#ecd0d6"), "result": Color("#cde4cd")}
 const INPUTS := {"math": ["a", "b"], "if": ["A", "B", "então", "senão"], "result": ["valor"]}
 
 signal tutorial_requested  # o botão "?" do alto da janela
@@ -65,7 +64,7 @@ func _ready() -> void:
 	_message = Label.new()
 	_message.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	_message.custom_minimum_size = Vector2(600, 0)
-	_message.modulate = Color(1.0, 0.85, 0.4)
+	_message.add_theme_color_override("font_color", UiKit.WARN_INK)
 	box.add_child(_message)
 	var columns := HBoxContainer.new()  # a lista à esquerda, o editor de nós no centro, o resultado e as fixações à direita
 	columns.add_theme_constant_override("separation", 14)
@@ -83,7 +82,7 @@ func _ready() -> void:
 	_list.auto_height = false
 	left.add_child(_list)
 	var new_rule := _button(left, "＋ Nova regra", func() -> void: _new_rule())
-	new_rule.add_theme_stylebox_override("normal", UiKit.active_style())
+	UiKit.primary(new_rule)
 	_button(left, "Abrir no editor", func() -> void:
 		var i := _list.get_selected_items()
 		if not i.is_empty():
@@ -97,7 +96,7 @@ func _ready() -> void:
 	var hint := _label(left, "Uma regra calcula um campo a partir de outros campos, vínculos, população ou área. Valores fixados por você nunca são substituídos.")
 	hint.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	hint.custom_minimum_size = Vector2(250, 0)  # sem largura mínima, o texto com quebra pede altura de uma palavra por linha
-	hint.modulate = Color(1, 1, 1, 0.6)
+	hint.modulate = Color(1, 1, 1, 0.75)
 
 	# Centro: o nome, o que a regra calcula, os nós e Salvar.
 	var center := VBoxContainer.new()
@@ -131,7 +130,7 @@ func _ready() -> void:
 	_graph.delete_nodes_request.connect(_on_delete)
 	center.add_child(_graph)
 	var tip := _label(center, "Ligue as saídas (direita) às entradas (esquerda); Delete apaga o nó.")
-	tip.modulate = Color(1, 1, 1, 0.6)
+	tip.modulate = Color(1, 1, 1, 0.75)
 	_button(center, "Salvar regra", _save)
 
 	# Direita: o resultado da última execução e a fixação de um valor.
@@ -298,14 +297,14 @@ func add_node(kind: String, at := Vector2.ZERO) -> GraphNode:
 	head.name = "Head"
 	n.add_child(head)
 	if kind == "result":
-		n.set_slot(0, true, 0, PORT, false, 0, PORT)  # só entrada
+		n.set_slot(0, true, 0, UiKit.PAST_INK, false, 0, UiKit.PAST_INK)  # só entrada
 	else:
-		n.set_slot(0, false, 0, PORT, true, 0, PORT)  # a saída fica no cabeçalho
+		n.set_slot(0, false, 0, UiKit.PAST_INK, true, 0, UiKit.PAST_INK)  # a saída fica no cabeçalho
 		for label in INPUTS.get(kind, []):
 			var l := Label.new()
 			l.text = label
 			n.add_child(l)
-			n.set_slot(n.get_child_count() - 1, true, 0, PORT, false, 0, PORT)
+			n.set_slot(n.get_child_count() - 1, true, 0, UiKit.PAST_INK, false, 0, UiKit.PAST_INK)
 	_graph.add_child(n)
 	return n
 

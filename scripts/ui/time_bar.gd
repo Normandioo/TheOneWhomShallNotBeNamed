@@ -3,6 +3,7 @@ extends VBoxContainer
 ## (consultar uma data, avançar até uma data, marcos). Só mostra e pede: avisa por sinais, o relógio decide.
 
 const UiKit = preload("res://scripts/ui/ui_kit.gd")
+const UiIcons = preload("res://scripts/ui/ui_icons.gd")
 const Calendar = preload("res://scripts/world/calendar.gd")
 
 signal play_toggled
@@ -47,7 +48,7 @@ func _init() -> void:
 	top.add_theme_constant_override("separation", 6)
 	box.add_child(top)
 	_play = _button(top, "", func() -> void: play_toggled.emit())  # só o ícone; a dica diz Continuar/Pausar
-	_play.icon = preload("res://assets/ui/play.png")
+	_play.icon = UiIcons.get_icon("play")
 	_play.tooltip_text = "Continuar"
 	_play.custom_minimum_size = Vector2(42, 40)
 	var plate := PanelContainer.new()
@@ -63,8 +64,8 @@ func _init() -> void:
 	_date.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	when.add_child(_date)
 	_state = Label.new()
-	_state.add_theme_font_size_override("font_size", 12)
-	_state.add_theme_color_override("font_color", Color("#9fb0a8"))
+	_state.add_theme_font_size_override("font_size", 14)
+	_state.add_theme_color_override("font_color", UiKit.MUTED)
 	_state.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	when.add_child(_state)
 	_speed = OptionButton.new()
@@ -75,8 +76,8 @@ func _init() -> void:
 	_speed.custom_minimum_size = Vector2(84, 0)
 	_speed.tooltip_text = "Velocidade do tempo"
 	top.add_child(_speed)
-	var calendar_button := _button(top, "", _toggle_window)
-	calendar_button.icon = preload("res://assets/ui/clock.png")
+	var calendar_button := _button(top, "Data…", _toggle_window)
+	calendar_button.icon = UiIcons.get_icon("clock")
 	calendar_button.tooltip_text = "Calendário: consultar uma data, avançar até ela e ver os marcos"
 
 	var advance := Button.new()
@@ -92,11 +93,11 @@ func _init() -> void:
 		b.tooltip_text = a[3]
 		_advance_buttons.append(b)
 	_present = Label.new()
-	_present.modulate = Color(0.6, 0.85, 1.0)
+	_present.add_theme_color_override("font_color", UiKit.PAST_INK)
 	_present.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	box.add_child(_present)
 	_message = Label.new()
-	_message.modulate = Color(1, 0.8, 0.5)
+	_message.add_theme_color_override("font_color", UiKit.WARN_INK)
 	_message.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART  # um aviso comprido não alarga o bloco
 	_message.hide()
 	box.add_child(_message)
@@ -107,15 +108,15 @@ func show_clock(clock) -> void:
 	var t: int = clock.shown()
 	_shown = t
 	_date.text = Calendar.format(t)
-	_date.modulate = Color(0.6, 0.85, 1.0) if clock.viewing else Color.WHITE
+	_date.add_theme_color_override("font_color", UiKit.PAST_INK if clock.viewing else UiKit.INK)
 	if clock.viewing:
 		_state.text = "CONSULTA"
 	else:
-		_state.text = "▶ em execução" if clock.running else "⏸ pausado"
+		_state.text = "em execução" if clock.running else "pausado"
 	_present.visible = clock.viewing
 	_present.text = "O presente continua em %s" % Calendar.format(clock.now)
 	_play.tooltip_text = "Pausar" if clock.running else "Continuar"
-	_play.icon = preload("res://assets/ui/pause.png") if clock.running else preload("res://assets/ui/play.png")
+	_play.icon = UiIcons.get_icon("pause") if clock.running else UiIcons.get_icon("play")
 	_play.disabled = clock.viewing  # em consulta a reprodução fica parada; "Voltar ao presente" encerra
 	for b in _advance_buttons:
 		b.disabled = clock.viewing
@@ -173,8 +174,14 @@ func _build_window() -> void:
 	row.add_child(month)
 	_fields["month"] = month
 	_fields["year"] = _spin(row, "Ano", -1000000, 1000000, Calendar.TECHNICAL_START_YEAR)
-	_fields["hour"] = _spin(row, "Hora", 0, 23, 0)
-	_fields["minute"] = _spin(row, "Min", 0, 59, 0)
+	for f in [["year", 130], ["day", 96]]:
+		_fields[f[0]].custom_minimum_size.x = f[1]
+	var hours := HBoxContainer.new()
+	box.add_child(hours)
+	_fields["hour"] = _spin(hours, "Hora", 0, 23, 0)
+	_fields["minute"] = _spin(hours, "Minuto", 0, 59, 0)
+	_fields["hour"].custom_minimum_size.x = 110
+	_fields["minute"].custom_minimum_size.x = 130
 	var actions := HBoxContainer.new()
 	box.add_child(actions)
 	_button(actions, "Consultar data", _emit_date.bind(view_date))

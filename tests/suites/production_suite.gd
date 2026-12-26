@@ -237,7 +237,7 @@ func _run_scene() -> void:
 
 	# Povoado num lugar novo: o próximo clique põe a cidade e a economia dela.
 	panel.new_button.pressed.emit()
-	if panel.current_screen() != "novo" or panel.title.text != "NOVA CIDADE":
+	if panel.current_screen() != "novo" or panel.title.text != "Nova cidade":
 		return fail("＋ Nova cidade abre a tela da cidade nova")
 	panel.new_name.text = "Vila do Sal"
 	panel.new_workers.value = 40
@@ -384,8 +384,9 @@ func _run_scene() -> void:
 
 	# No painel Recursos, o bem fabricado aparece pelos povoados e perfis, e o bem diz quanto cada pessoa produz.
 	main.tool_panel.resources_toggle.button_pressed = true
-	if panel.visible or not main.resources.panel.visible:
-		return fail("um painel lateral por vez")
+	await frames(2)
+	if not panel.visible or not main.resources.panel.visible or panel.get_global_rect().intersects(main.resources.panel.get_global_rect()):
+		return fail("Economia e Recursos ficam abertos juntos, lado a lado")
 	var res_panel = main.resources.panel
 	res_panel.type_chosen.emit(sword)
 	if not res_panel._made or res_panel.add_row.visible or res_panel.tab_buttons[1].visible or not res_panel.made_note.text.contains("Nenhuma atividade econômica"):
@@ -409,7 +410,7 @@ func _run_scene() -> void:
 	var vazio: int = reg.Create("pais", "Sem cidades")
 	main.domains.open(vazio)
 	await frames(3)
-	main.domains.sheet._tab_buttons["População"].pressed.emit()
+	main.domains.sheet.show_page("População")
 	await frames(2)
 	main.select(EvronGeo.dir(-12.0, 33.0))
 	await frames(3)

@@ -14,7 +14,6 @@ const CARD_WIDTH := 460.0
 const NARROW_WIDTH := 380.0  # dentro das janelas pequenas (Tipos)
 const GAP := 14.0
 const MARK := Color("#f2c46d")
-const DONE := Color("#8fce9c")
 const DIM := Color(0.015, 0.03, 0.04, 0.66)
 
 ## Passo: {title, text, try, watch: Callable, rect: Callable() -> Rect2, show: Callable()}.
@@ -71,18 +70,18 @@ func _init() -> void:
 	title_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	_head.add_child(title_label)
 	count_label = Label.new()
-	count_label.add_theme_font_size_override("font_size", 13)
+	count_label.add_theme_font_size_override("font_size", 14)
 	count_label.add_theme_color_override("font_color", UiKit.MUTED)
 	_head.add_child(count_label)
-	text_label = _text(box, 15, UiKit.PAPER)
-	try_label = _text(box, 15, MARK)
+	text_label = _text(box, 15, UiKit.INK)
+	try_label = _text(box, 15, UiKit.ACCENT)
 	tip_label = _text(box, 13, UiKit.MUTED)
 	_missing_row = HBoxContainer.new()
 	_missing_row.add_theme_constant_override("separation", 8)
 	box.add_child(_missing_row)
 	var gone := Label.new()
 	gone.text = "Essa parte não está na tela agora."
-	gone.add_theme_font_size_override("font_size", 13)
+	gone.add_theme_font_size_override("font_size", 14)
 	gone.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_missing_row.add_child(gone)
 	again_button = _button(_missing_row, "Mostrar de novo", func() -> void: _reveal())
@@ -95,12 +94,12 @@ func _init() -> void:
 	no_button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	yes_button = _button(_ask_row, "Sim, mostrar", func() -> void: accepted.emit())
 	yes_button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	yes_button.add_theme_stylebox_override("normal", UiKit.active_style())
+	UiKit.primary(yes_button)
 	never_button = _button(box, "Não perguntar mais em nenhum menu", func() -> void:
 		close()
 		never_requested.emit())
 	never_button.flat = true
-	never_button.add_theme_font_size_override("font_size", 13)
+	never_button.add_theme_font_size_override("font_size", 14)
 	_step_row = HBoxContainer.new()
 	_step_row.add_theme_constant_override("separation", 8)
 	box.add_child(_step_row)
@@ -113,7 +112,7 @@ func _init() -> void:
 	_step_row.add_child(spacer)
 	back_button = _button(_step_row, "Voltar", func() -> void: show_step(step - 1))
 	next_button = _button(_step_row, "Próximo", _next)
-	next_button.add_theme_stylebox_override("normal", UiKit.active_style())
+	UiKit.primary(next_button)
 	card.minimum_size_changed.connect(func() -> void: _place.call_deferred())
 	resized.connect(_place)
 
@@ -226,7 +225,7 @@ func _show_try() -> void:
 	var what: String = steps[step].get("try", "")
 	try_label.visible = what != ""
 	try_label.text = "✓ Feito! " + what if done else "Experimente: " + what
-	try_label.add_theme_color_override("font_color", DONE if done else MARK)
+	try_label.add_theme_color_override("font_color", UiKit.OK_INK if done else UiKit.ACCENT)
 
 
 func _next() -> void:

@@ -1,10 +1,10 @@
 extends PanelContainer
-## A janela da Crônica: os acontecimentos do mundo, do mais novo ao mais antigo, com filtros (país, tipo e anos), e o formulário de um
-## acontecimento. Clicar numa linha abre o texto e os botões de ir à data, ver no mapa e editar. Só mostra e pede: quem lê e grava é o
+## A janela da Crônica: a tabela dos acontecimentos do mundo, com busca e filtros (país, tipo e anos), e o formulário de um acontecimento.
+## Clicar numa linha mostra embaixo o texto, os países e os botões de ir à data e ver no mapa. Só mostra e pede: quem lê e grava é o
 ## chronicle_controller.
 
 const UiKit = preload("res://scripts/ui/ui_kit.gd")
-const UiIcons = preload("res://scripts/ui/ui_icons.gd")
+const DataTable = preload("res://scripts/ui/data_table.gd")
 const Calendar = preload("res://scripts/world/calendar.gd")
 const DateField = preload("res://scripts/ui/date_field.gd")
 const EntityPicker = preload("res://scripts/ui/entity_picker.gd")
@@ -20,11 +20,10 @@ signal save_requested(event: Dictionary)    # no formato de Registry.SaveEvent; 
 signal delete_requested(id: int)
 signal place_requested                      # o próximo clique no globo é o lugar
 signal cancel_requested                     # Esc com um clique esperado
-signal closed
-signal tutorial_requested  # o botão "?" do cabeçalho
+signal tutorial_requested  # o botão "?" da barra da janela
 
 const WIDTH := 340
-const LIMIT := 200  # linhas na lista; o resto se acha pelos filtros
+const LIMIT := 1000  # shortcut: linhas lidas do banco, o resto se acha pelos filtros; numa crônica maior, levar a busca por texto ao banco
 const ALWAYS := -9223372036854775807 - 1
 const FOREVER := 9223372036854775807
 const KINDS := ["Guerra", "Batalha", "Tratado", "Aliança", "Casamento", "Coroação", "Revolta", "Fundação", "Descoberta", "Catástrofe"]
@@ -40,8 +39,11 @@ var filter_chip: Button           # o país filtrado: clicar tira o filtro
 var filter_kind: OptionButton
 var filter_from: LineEdit
 var filter_to: LineEdit
-var rows: VBoxContainer           # um cartão por acontecimento (meta "id")
-var details := {}                 # os botões da linha aberta: date, map (se há lugar), edit
+var query: LineEdit               # no título, no texto e nos países
+var table: DataTable
+var detail_box: VBoxContainer     # o que está escrito na linha escolhida
+var details := {}                 # os botões dela: date, map (se há lugar), edit
+var totals: Label
 var empty_list: Label
 var form_box: VBoxContainer
 var form_title: Label
@@ -63,10 +65,10 @@ var _country := 0                 # o país do filtro
 var _bad_year := false            # um ano do filtro não é um número
 var _kind_slot: HBoxContainer
 var _form := {}                   # o acontecimento no formulário (id, countries, lat e lon; o resto está nos controles)
-var _open := 0                    # a linha aberta
-var _open_box: VBoxContainer
+var _events: Array = []           # os lidos com os filtros, antes da busca por texto
+var _open := 0                    # a linha escolhida
+var _detail_card: PanelContainer
 var _scroll: ScrollContainer
-var _list_scroll := 0              # onde a lista estava quando o formulário abriu
 
 
 func _init() -> void:
@@ -78,18 +80,9 @@ func _init() -> void:
 	add_child(_scroll)
 	var box := _column(_scroll, 10)
 	box.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	var head := _row(box)
-	var icon := TextureRect.new()
-	icon.texture = UiIcons.get_icon("chronicle", 20)
-	icon.stretch_mode = TextureRect.STRETCH_KEEP_CENTERED
-	icon.modulate = UiKit.ICON_COLOR.get("chronicle", UiKit.PAPER)
-	head.add_child(icon)
-	var title := _heading(head, "CRÔNICA")
-	title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	_button(head, "?", func() -> void: tutorial_requested.emit()).tooltip_text = "Ver como funciona a crônica"
-	_button(head, "✕", func() -> void: closed.emit())
+	box.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	message = _note(box, "")
-	message.modulate = Color(1.0, 0.85, 0.4)
+	message.add_theme_color_override("font_color", UiKit.WARN_INK)
 	message.hide()
 	_build_list(box)
 	_build_form(box)
@@ -104,10 +97,23 @@ func show_message(text: String) -> void:
 # --- a lista -----------------------------------------------------------------------------------------------------
 
 func _build_list(box: VBoxContainer) -> void:
-	list_box = _column(box, 8)
-	new_button = _button(list_box, "＋ Novo acontecimento", func() -> void: new_requested.emit())
-	new_button.add_theme_stylebox_override("normal", UiKit.active_style())
-	new_button.custom_minimum_size.y = 40
+	list_box = _column(box, 6)
+	list_box.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	table = DataTable.new([
+		{"key": "from", "title": "Início", "width": 104, "text": func(e): return Calendar.short(int(e.from))},
+		{"key": "to", "title": "Fim", "width": 104, "text": _end_text},
+		{"key": "title", "title": "Acontecimento", "text": func(e): return e.title},
+		{"key": "kind", "title": "Tipo", "width": 100, "text": func(e): return e.kind},
+	], [{"key": "edit", "icon": "border", "tip": "Editar"}, {"key": "delete", "icon": "trash", "tip": "Apagar (Ctrl+Z desfaz)"}], "from", true)
+	table.row_selected.connect(_show_detail)
+	table.row_action.connect(func(id: int, key: String) -> void: edit_requested.emit(id) if key == "edit" else delete_requested.emit(id))
+	list_box.add_child(table)
+	_detail_card = PanelContainer.new()
+	_detail_card.add_theme_stylebox_override("panel", UiKit.card_style())
+	list_box.add_child(_detail_card)
+	detail_box = _column(_detail_card, 6)
+	empty_list = _note(list_box, "")
+	totals = _note(list_box, "")
 	filter_country = EntityPicker.new("Filtrar por país", "pais")
 	filter_country.picked.connect(func(id: int) -> void: _filter_country(id, filter_country.picked_name))
 	list_box.add_child(filter_country)
@@ -116,6 +122,14 @@ func _build_list(box: VBoxContainer) -> void:
 	filter_chip.clip_text = true
 	filter_chip.hide()
 	var row := _row(list_box)
+	query = LineEdit.new()
+	query.placeholder_text = "Buscar"
+	query.accessibility_name = "Buscar na crônica"
+	query.tooltip_text = "No título, no texto e nos países"
+	query.clear_button_enabled = true
+	query.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	query.text_changed.connect(func(_t: String) -> void: _show_rows())
+	row.add_child(query)
 	filter_kind = OptionButton.new()
 	filter_kind.accessibility_name = "Filtrar por tipo"
 	filter_kind.fit_to_longest_item = false
@@ -125,8 +139,9 @@ func _build_list(box: VBoxContainer) -> void:
 	filter_from = _year(row, "do ano")
 	filter_to = _year(row, "ao ano")
 	show_kinds([])
-	rows = _column(list_box, 6)
-	empty_list = _note(list_box, "")
+	new_button = _button(list_box, "＋ Novo acontecimento", func() -> void: new_requested.emit())
+	new_button.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
+	UiKit.primary(new_button)
 
 
 func _year(row: HBoxContainer, hint: String) -> LineEdit:
@@ -174,85 +189,73 @@ func filters() -> Dictionary:
 
 ## events: Registry.Chronicle com os filtros aplicados; pode vir uma linha a mais que LIMIT, para avisar que há mais.
 func show_events(events: Array) -> void:
-	for child in rows.get_children():
-		rows.remove_child(child)
-		child.queue_free()
-	_open_box = null
-	details = {}
-	for e in events.slice(0, LIMIT):
-		_event_row(e)
-	var filtering := _country != 0 or filter_kind.selected > 0 or filter_from.text != "" or filter_to.text != ""
-	empty_list.visible = _bad_year or events.is_empty() or events.size() > LIMIT
+	_events = events
+	_show_rows()
+
+
+## As linhas lidas que têm o texto da busca, e os avisos de lista vazia, cortada ou de ano mal escrito.
+func _show_rows() -> void:
+	var text := query.text.strip_edges()
+	var shown := _events.slice(0, LIMIT)
+	if text != "":
+		shown = shown.filter(func(e): return ([e.title, e.text] + e.countries.map(func(c): return c.name)).any(func(t): return t.containsn(text)))
+	table.show_rows(shown)
+	totals.text = "Acontecimentos: %d" % shown.size()
+	totals.visible = not shown.is_empty()
+	_show_detail(_open)
+	var filtering := text != "" or _country != 0 or filter_kind.selected > 0 or filter_from.text != "" or filter_to.text != ""
+	empty_list.visible = _bad_year or shown.is_empty() or _events.size() > LIMIT
 	if _bad_year:
 		empty_list.text = "O ano do filtro é um número, como 120."
-	elif events.size() > LIMIT:
-		empty_list.text = "Mostrando os %d mais novos: use os filtros para achar os outros." % LIMIT
+	elif _events.size() > LIMIT:
+		empty_list.text = "Só os %d mais novos foram lidos: use o tipo, o país e os anos para achar os outros." % LIMIT
 	else:
 		empty_list.text = "Nada com esses filtros." if filtering else "A crônica está vazia. Escreva o que aconteceu no mundo: guerras, tratados, fundações, catástrofes."
 
 
-func _event_row(e: Dictionary) -> void:
-	var card := PanelContainer.new()
-	card.add_theme_stylebox_override("panel", UiKit.card_style())
-	card.set_meta("id", int(e.id))
-	rows.add_child(card)
-	var box := _column(card, 4)
-	var when := Label.new()
-	when.text = when_text(e) + (" · " + e.kind if e.kind != "" else "")
-	when.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	when.add_theme_font_size_override("font_size", 12)
-	when.add_theme_color_override("font_color", UiKit.MUTED)
-	box.add_child(when)
-	var open := _button(box, e.title, func() -> void: _toggle(e, box))
-	open.flat = true
-	open.alignment = HORIZONTAL_ALIGNMENT_LEFT
-	open.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	open.tooltip_text = "Abrir ou fechar o texto"
-	card.set_meta("open", open)
-	if not e.countries.is_empty():
-		var countries := HFlowContainer.new()
-		box.add_child(countries)
-		for c in e.countries:
-			var b := _button(countries, _short(c.name), func() -> void: country_requested.emit(int(c.id)))
-			b.add_theme_font_size_override("font_size", 12)
-			b.tooltip_text = "Abrir a ficha de %s" % c.name
-	if int(e.id) == _open:
-		_open = 0
-		_toggle(e, box)
-
-
-## Abre o texto e os botões de um acontecimento embaixo da linha dele (e fecha o que estava aberto).
-func _toggle(e: Dictionary, box: VBoxContainer) -> void:
-	if _open_box != null:
-		_open_box.queue_free()
-		_open_box = null
+## O texto, os países e os botões da linha escolhida, embaixo da tabela. Uma linha que saiu da tabela não mostra nada.
+func _show_detail(id: int) -> void:
+	_open = id
+	for child in detail_box.get_children():
+		detail_box.remove_child(child)
+		child.queue_free()
 	details = {}
-	_open = 0 if _open == int(e.id) else int(e.id)
-	if _open == 0:
+	var found := _events.filter(func(e): return int(e.id) == id and int(e.id) in table.ids())
+	_detail_card.visible = not found.is_empty()
+	if found.is_empty():
 		return
-	_open_box = _column(box, 6)
-	_note(_open_box, e.text if e.text != "" else "Sem texto.")
+	var e: Dictionary = found[0]
+	var title := _note(detail_box, e.title)
+	title.add_theme_font_override("font", UiKit.bold_font())
+	title.add_theme_font_size_override("font_size", 15)
+	var scroll := ScrollContainer.new()  # um texto comprido rola aqui, sem empurrar a tabela
+	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	scroll.custom_minimum_size.y = 19.0 * clampi(ceili(e.text.length() / 70.0) + e.text.count("\n"), 1, 4)
+	detail_box.add_child(scroll)
+	_note(scroll, e.text if e.text != "" else "Sem texto.").size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	var actions := HFlowContainer.new()
-	_open_box.add_child(actions)
+	detail_box.add_child(actions)
 	details.date = _button(actions, "Ir à data", func() -> void: date_requested.emit(int(e.from)))
 	details.date.tooltip_text = "Mostrar o mundo em %s" % Calendar.format(int(e.from))
 	if e.has("lat"):
 		details.map = _button(actions, "Ver no mapa", func() -> void: map_requested.emit(e.lat, e.lon))
 		details.map.tooltip_text = place_text(e.lat, e.lon)
 	details.edit = _button(actions, "Editar", func() -> void: edit_requested.emit(int(e.id)))
+	for c in e.countries:
+		_button(actions, _short(c.name), func() -> void: country_requested.emit(int(c.id))).tooltip_text = "Abrir a ficha de %s" % c.name
 
 
-## A lista passa a mostrar esta linha aberta.
+## A tabela passa a mostrar esta linha escolhida.
 func open_event(id: int) -> void:
-	_open = id
+	table.select_id(id)
+	_show_detail(id)
 
 
-static func when_text(e: Dictionary) -> String:
-	var from := Calendar.format(int(e.from), false)
+static func _end_text(e: Dictionary) -> String:
 	if int(e.to) == FOREVER:
-		return "Desde %s" % from
-	var to := Calendar.format(int(e.to), false)
-	return from if to == from else "%s a %s" % [from, to]
+		return "em curso"
+	var to := Calendar.short(int(e.to))
+	return "" if to == Calendar.short(int(e.from)) else to
 
 
 static func place_text(lat: float, lon: float) -> String:
@@ -314,7 +317,7 @@ func _build_form(box: VBoxContainer) -> void:
 	var actions := HFlowContainer.new()
 	form_box.add_child(actions)
 	save_button = _button(actions, "Gravar", _save)
-	save_button.add_theme_stylebox_override("normal", UiKit.active_style())
+	UiKit.primary(save_button)
 	cancel_button = _button(actions, "Cancelar", show_list)
 	delete_button = _button(actions, "Apagar", func() -> void: delete_requested.emit(int(_form.id)))
 	delete_button.tooltip_text = "Tirar da crônica (Ctrl+Z desfaz)"
@@ -324,7 +327,7 @@ func _build_form(box: VBoxContainer) -> void:
 func show_form(e: Dictionary, used: Array) -> void:
 	_form = e.duplicate(true)
 	_form.id = int(e.get("id", 0))
-	form_title.text = "NOVO ACONTECIMENTO" if _form.id == 0 else "EDITAR ACONTECIMENTO"
+	form_title.text = "Novo acontecimento" if _form.id == 0 else "Editar acontecimento"
 	edit_title.text = e.title
 	if edit_kind != null:
 		_kind_slot.remove_child(edit_kind)
@@ -346,8 +349,6 @@ func show_form(e: Dictionary, used: Array) -> void:
 	_show_countries()
 	_show_place()
 	show_message("")
-	if list_box.visible:
-		_list_scroll = _scroll.scroll_vertical
 	list_box.hide()
 	form_box.show()
 	_scroll.scroll_vertical = 0
@@ -360,7 +361,6 @@ func show_list() -> void:
 	show_message("")
 	form_box.hide()
 	list_box.show()
-	_scroll.set_deferred.call_deferred("scroll_vertical", _list_scroll)  # depois de a lista se medir de novo
 
 
 func set_place(lat: float, lon: float) -> void:
@@ -453,7 +453,7 @@ func _note(parent: Control, text: String) -> Label:
 	var l := Label.new()
 	l.text = text
 	l.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	l.add_theme_font_size_override("font_size", 13)
+	l.add_theme_font_size_override("font_size", 14)
 	parent.add_child(l)
 	return l
 

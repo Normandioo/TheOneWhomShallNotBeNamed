@@ -32,6 +32,14 @@ func frames(n: int) -> void:
 		await tree.process_frame
 
 
+## Abre as janelas das páginas da ficha (o conteúdo delas só existe com a janela aberta). Sem a cena principal, é a suíte que as põe na tela.
+func open_pages(sheet: Control, pages: Array) -> void:
+	for page in pages:
+		if sheet.page_windows[page].get_parent() == null:
+			sheet.get_parent().add_child(sheet.page_windows[page])
+		sheet.show_page(page)
+
+
 ## Salva uma captura da janela inteira em out_dir/<name>.png.
 func save(name: String) -> void:
 	await frames(5)

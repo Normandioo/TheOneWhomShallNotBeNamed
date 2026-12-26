@@ -114,11 +114,12 @@ func setup(db_path: String, search_panel, sheet_panel, calendar_panel = null) ->
 		_delete_target = _current
 		sheet.confirm_delete(registry.Name(_current), registry.AffectedLinks(_current)))
 	sheet.division_detail = _division_detail
+	sheet.division_numbers = _division_numbers
 	sheet.division_total_set.connect(_set_division_total)
 	sheet.division_delete_requested.connect(func(id: int) -> void:
 		_delete_target = id
 		sheet.confirm_delete(registry.Name(id), registry.AffectedLinks(id)))
-	sheet.division_view_requested.connect(_view_division)
+	sheet.division_view_requested.connect(focus_area)
 	sheet.division_back_requested.connect(show_division)
 	sheet.delete_confirmed.connect(_on_delete)
 	sheet.calendar_use_added.connect(func(calendar_id: int, purpose: String) -> void:
@@ -467,7 +468,7 @@ func choose(id: int) -> void:
 		open(id)
 
 
-## Abre o país da subdivisão, na página Território, com a linha dela aberta. Sem país, abre a ficha dela.
+## Abre o país da subdivisão e a janela Subdivisões, com a linha dela escolhida. Sem país, abre a ficha dela.
 func show_division(id: int) -> void:
 	var country: int = registry.CountryOf(id)
 	if country == 0:
@@ -475,7 +476,7 @@ func show_division(id: int) -> void:
 		return
 	sheet.queue_division(id)
 	open(country)
-	sheet.show_page("Território")
+	sheet.show_page("Subdivisões")
 
 
 ## O que a linha aberta mostra de uma subdivisão.
@@ -486,6 +487,14 @@ func _division_detail(id: int) -> Dictionary:
 	var info: Dictionary = territories.sheet_info(s) if territories != null else {}
 	return {"name": s.name, "label": s.label, "area_km2": float(info.get("area_km2", 0.0)), "color": int(info.get("color", registry.EntityColor(id))),
 		"ok": bool(info.get("ok", false)), "has_total": s.population.has_total, "total": s.population.total if s.population.has_total else 0.0}
+
+
+## Os números de uma linha da tabela de subdivisões; null = não foi pintada, ou não tem total.
+func _division_numbers(id: int, kind: String) -> Dictionary:
+	var layer = territories.layer(kind) if territories != null and id <= 65535 else null
+	var area: float = layer.AreaKm2(id) if layer != null else 0.0
+	var p: Dictionary = registry.PopulationOf(id, shown_t)
+	return {"area": area if area > 0.0 else null, "population": float(p.total) if p.has_total else null}
 
 
 func _set_division_total(id: int, text: String) -> void:
@@ -502,14 +511,16 @@ func _set_division_total(id: int, text: String) -> void:
 	_reload()
 
 
-func _view_division(id: int) -> void:
+## Leva a câmera ao território pintado de um país ou de uma divisão. false = não tem.
+func focus_area(id: int) -> bool:
 	var layer = territories.layer(String(registry.Kind(id))) if territories != null else null
 	if layer == null or not focus_map.is_valid():
-		return
+		return false
 	var centers: Dictionary = layer.Centroids()
 	if centers.has(id):
 		var radius := sqrt(float(centers[id][1]) / PI)
 		focus_map.call(centers[id][0], 1.0 + 5.0 * maxf(radius, 150.0) / EvronGeo.RADIUS_KM)  # com folga: a janela cobre a esquerda
+	return centers.has(id)
 
 
 ## Liga uma província a um país ou um município a uma província (parent = 0 tira do de cima). Cada cadastro tem um só de cima: o vínculo anterior sai.

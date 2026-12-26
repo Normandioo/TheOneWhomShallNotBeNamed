@@ -52,6 +52,8 @@ scripts/
     types_controller.gd o designer de tipos, campos, camadas do mapa, vínculos e relações entre países
     diplomacy_controller.gd o mapa por relação: a cor de cada país pela situação com o escolhido, a legenda e as mudanças feitas na ficha
     chronicle_controller.gd a janela da crônica: lista, filtros, gravar, apagar, ir à data e ao lugar, clique que escolhe o lugar
+    cities_controller.gd a janela Cidades: a linha de cada cidade, abrir filtrada pela ficha de um país, excluir
+    countries_controller.gd a janela Países: a linha de cada país (área, população, divisões), abrir a ficha e ver no mapa
     resource_controller.gd painel de recursos, camada das ocorrências e o clique no globo (colocar, mover, escolher)
     generator_controller.gd prévia, tirar sugestão pelo clique, aplicar e descartar
     world_files.gd   exportar e importar o mundo como pasta .world
@@ -75,18 +77,24 @@ scripts/
   ui/              painéis: mostram valores e avisam por sinais.
     map_layers.gd    o catálogo das camadas: arquivo, grupo, legenda e o texto com a confiança da calibração
     layer_panel.gd   escolha da camada e leitura do cursor (lat/lon, altitude, terra/mar)
-    tool_panel.gd    barra superior: modo (Navegar, Território, Relevo), desfazer e refazer; a barra de edição do relevo (edit_bar) fica embaixo
-    mode_rail.gd     coluna dos modos de mapa (um botão por grupo de camadas, com as variantes); em sincronia com o menu do layer_panel
+    top_hud.gd       o alto à esquerda: o botão Menu, que abre e fecha a fileira com um botão por janela
+    tool_panel.gd    barra de baixo: modo (Navegar, Território, Relevo), desfazer e refazer; monta também a barra do relevo (edit_bar), o bloco do tempo e o fim do menu do alto
+    mode_rail.gd     os modos de mapa, com o nome por extenso (um botão por grupo de camadas, com as variantes); em sincronia com o menu do layer_panel
     sun_crest.gd     o brasão (sol de raios ondulados com o escudo na cor do cadastro): logo da barra e cabeçalho da ficha
     search_panel.gd  busca nos cadastros (nome, filtro de tipo) e o menu "Novo" (seis tipos e a sociedade)
-    sheet_panel.gd   a ficha: identidade, resumo, etiquetas, nomes, conteúdo gerado dos campos, relações, calendários, duplicar e excluir
+    sheet_panel.gd   a ficha: cabeçalho, resumo e rodapé de ações; cada página (Dados, Relações, Culturas…) é uma janela à parte
+    sheet_overview.gd o resumo da ficha: uma linha por assunto, com o botão que abre a janela dele
+    cities_panel.gd  a tabela das cidades: busca, filtros por país e cultura, totais
     calendar_panel.gd janela dos calendários locais: os cadastrados e o formulário de um novo (com a primeira era)
     diplomacy_card.gd, diplomacy_legend.gd  a diplomacia de um país (na página Relações da ficha) e a legenda do mapa por relação
-    chronicle_panel.gd a crônica: a lista com filtros e o formulário de um acontecimento
+    chronicle_panel.gd a crônica: a tabela com filtros, o acontecimento aberto e o formulário dele
+    countries_panel.gd a tabela dos países, com busca e totais
+    window_bar.gd    a barra de título que faz de um painel uma janela solta (arrastar, esticar, minimizar, devolver ao lugar, fechar)
+    data_table.gd    a tabela das janelas: ordenar pela coluna, cor, botões por linha
     date_field.gd    dia, mês e ano do calendário universal num campo só
     presence_panel.gd camadas e escopo do mapa de presenças (a ficha aberta ou todas as entidades)
     territory_panel.gd a barra do modo pintar território (pincel, balde, borracha, raio, "só em terra", área, Terminar)
-    time_bar.gd      placa da data (topo, ao centro) e janela do calendário: data, pausa, velocidade, avanços, consulta
+    time_bar.gd      placa da data (topo, à direita) e janela do calendário: data, pausa, velocidade, avanços, consulta
     legend_panel.gd, ui_kit.gd
 scenes/main.tscn   Main e o Hud (os painéis); a vista 3D é criada em código pelo GlobeView
 shaders/globe.gdshader  camada de imagem ou altitude calibrada, com o relevo na iluminação
@@ -145,6 +153,14 @@ mouse --> Main._unhandled_input --> GlobeView.handle_input --> câmera; surface_
 
 - **Nova camada:** uma entrada em `ui/map_layers.gd` (arquivo, grupo, legenda). `nearest: true` para categorias.
 - **Novo painel:** um `PanelContainer` em `ui/` que só recebe valores e emite sinais; `Main` liga os dois lados.
+- **Páginas da ficha:** `SheetPanel.PAGES` diz o nome e o tamanho de cada janela, e `page_windows` guarda os painéis. O conteúdo só existe com a janela aberta (`show_page`, `set_page_open`):
+  montar as oito a cada leitura pesava. Quem usa `_fields`, `composition_form` ou `diplomacy_card` abre a página antes. Fechar a ficha fecha as páginas e tira a seleção.
+- **Modo noturno** (Opções → Tela → Aparência): as cores da interface são variáveis do `UiKit`, e `UiKit.set_night(ligado, raiz)` troca a paleta e repinta o que já está na tela. Cor nova
+  na interface usa uma variável do `UiKit`, não um valor solto: um valor fora da paleta não muda no escuro.
+- **Nova janela solta:** o painel entra com `windows.add(chave, painel, título, tamanho, abrir_ou_fechar)` no `Main`, e o botão dela é uma linha em `TopHud.WINDOWS`; o `hud_controller.gd` escolhe o
+  lugar, traz para a frente e fecha com Esc. Várias ficam abertas ao mesmo tempo. Uma tabela usa `ui/data_table.gd`.
+- **Cor e letra:** saem do tema (`UiKit.map_theme`) e das constantes do `UiKit` (`INK` texto, `MUTED` apoio, `WARN_INK` aviso, `ACCENT` título); fundo claro, texto com
+  contraste de 4,5 ou mais, letra de 14 para cima. Um botão principal por tela (`UiKit.primary`); todo botão tem nome, não só desenho. A Cinzel fica só nos nomes do mapa.
 - **Nova constante:** no módulo que a usa, com o comentário do porquê do valor.
 
 ## Cadastros dos domínios (etapas 0 e 1 do plano `Plano_Dominios_e_Calendarios_Evron.pdf`)
@@ -371,6 +387,7 @@ e o raciocínio de cada método estão em `docs/alternativas-fronteiras.md`.
 dotnet build
 godot --headless --path . -s tests/run_suite.gd -- tests/suites/core_suite.gd   (sem os mapas: o que o CI roda)
 godot --path . -s tests/shot.gd -- <pasta_das_capturas>                         (tudo, com janela e capturas)
+godot --path . -s tests/demo_janelas.gd                                         (experimentar as janelas num mundo inventado, só na memória)
 ```
 
 - As suítes com cena dividem uma instância do programa, nesta ordem (`shot.gd`): cada uma parte do estado da anterior.
@@ -587,7 +604,7 @@ continuam sendo os tipos `provincia` (1º) e `municipio` (2º), cada um na sua c
 O nome mostrado vem de `division_name` (`RegistryDivisions.cs`): o próprio da divisão; sem ele, o que o país dá ao nível; sem isso,
 "Província" e "Município". Três ou mais níveis exigiriam camadas pintadas novas. Mudar uma divisão de nível ainda não existe.
 
-As subdivisões se editam na lista da página Território do país (nome, nome do tipo, população, cor, pintar, excluir); a ficha própria
+As subdivisões se editam na janela Subdivisões do país (nome, nome do tipo, população, cor, pintar, excluir); a ficha própria
 fica atrás de "Ficha completa". Escolher uma nos Registros, criá-la ou clicar nela na vista de subdivisões abre o país com a linha
 aberta (`DomainHub.show_division`), e o mapa a destaca enquanto a linha está à vista.
 
@@ -641,7 +658,7 @@ A ideia das relações entre países veio do Azgaar's Fantasy Map Generator; nen
 - **Um par tem no máximo uma situação por instante**, seja qual for o sentido. `SetDiplomacy(a, b, tipo, t)` encerra em t a que valia e abre a
   nova (tipo `""` só encerra); `LinkDuring` recusa a sobreposição para quem gravar por outro caminho. Os vínculos comuns da ficha não listam as
   relações `dip.`, e dividir um país não copia as dele.
-- **Mapa por relação** (modo Dip): `TerritoryEditor.set_relations_view(on, colors)` troca só a paleta da camada de países; o escolhido é o
+- **Mapa por relação** (modo Relações): `TerritoryEditor.set_relations_view(on, colors)` troca só a paleta da camada de países; o escolhido é o
   país selecionado e a data é a mostrada, então consultar o passado mostra as relações de lá. O shader muda o tom das cores
   (`map_tone`, em `globe.gdshader`); `diplomacy_legend.gd` repete a conta, para a legenda ter as cores que se veem.
 - **Crônica** (`chronicle_event`, `chronicle_country`): título, tipo (texto livre), começo e fim (o último instante, incluído), texto, países e um

@@ -171,7 +171,7 @@ func _init() -> void:
 
 	summary = _note(form, "")
 	var preview := _button(form, "Mostrar no mapa", func() -> void: preview_requested.emit(JSON.stringify(rule())))
-	preview.add_theme_stylebox_override("normal", UiKit.active_style())
+	UiKit.primary(preview)
 	preview.custom_minimum_size.y = 40
 	var safe := _note(form, "Nada muda antes de você aplicar.")
 	safe.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
@@ -225,14 +225,14 @@ func _build_preview() -> void:
 	_preview_line.clip_text = true
 	_preview_line.mouse_filter = Control.MOUSE_FILTER_PASS
 	_preview_line.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	_preview_line.add_theme_font_size_override("font_size", 13)
+	_preview_line.add_theme_font_size_override("font_size", 14)
 	line.add_child(_preview_line)
 	_button(line, "mudar", func() -> void: discard_requested.emit()).flat = true
 	_title(preview_box, "Prévia no mapa")
 	_preview_stats = HBoxContainer.new()
 	preview_box.add_child(_preview_stats)
 	_preview_warning = _note(preview_box, "")
-	_preview_warning.add_theme_color_override("font_color", Color("#f2c46d"))
+	_preview_warning.add_theme_color_override("font_color", UiKit.WARN_INK)
 	var changes := PanelContainer.new()
 	changes.add_theme_stylebox_override("panel", UiKit.card_style())
 	preview_box.add_child(changes)
@@ -243,7 +243,7 @@ func _build_preview() -> void:
 	footer = HBoxContainer.new()
 	discard_button = _button(footer, "Descartar", func() -> void: discard_requested.emit())
 	apply_button = _button(footer, "Aplicar", func() -> void: apply_requested.emit())
-	apply_button.add_theme_stylebox_override("normal", UiKit.active_style())
+	UiKit.primary(apply_button)
 	for pair in [[discard_button, 1.0], [apply_button, 2.0]]:
 		pair[0].size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		pair[0].size_flags_stretch_ratio = pair[1]
@@ -479,7 +479,7 @@ func fill_changes(box: Control, info: Dictionary) -> void:
 	if int(info.replaced) > 0:
 		_note(box, "－ saem %d gerados antes" % info.replaced)
 	var kept := _note(box, "O que você fez à mão ou protegeu não muda%s." % (" (%d)" % info.protected if int(info.protected) > 0 else ""))
-	kept.add_theme_color_override("font_color", Color("#a9d6a0"))
+	kept.add_theme_color_override("font_color", UiKit.OK_INK)
 	if int(info.suppressed) > 0:
 		_note(box, "%d que você já tinha removido ficam de fora." % info.suppressed)
 
@@ -538,8 +538,8 @@ func _refresh_texts() -> void:
 		if text.ends_with(" nota"):
 			chip.mouse_filter = Control.MOUSE_FILTER_PASS
 			chip.tooltip_text = "\n".join(_prefer.map(func(f): return "%s (+%d)" % [f.name, f.weight]))
-		chip.add_theme_font_size_override("font_size", 13)
-		chip.add_theme_color_override("font_color", Color("#b8cdf2"))
+		chip.add_theme_font_size_override("font_size", 14)
+		chip.add_theme_color_override("font_color", UiKit.PAST_INK)
 		var style := StyleBoxFlat.new()
 		style.bg_color = Color.TRANSPARENT
 		style.border_color = Color("#5d7fb0")
@@ -642,7 +642,7 @@ func _note(parent: Control, text: String) -> Label:
 	l.text = text
 	l.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	l.custom_minimum_size = Vector2(270, 0)
-	l.add_theme_font_size_override("font_size", 13)
+	l.add_theme_font_size_override("font_size", 14)
 	parent.add_child(l)
 	return l
 

@@ -39,7 +39,6 @@ signal discard_all_requested
 signal delete_requested
 signal focus_requested
 signal cancel_requested                    # Esc enquanto espera um clique
-signal closed
 
 const WIDTH := 320
 const CATEGORIES := [["mineral", "Minerais"], ["vegetal", "Vegetação"], ["animal", "Animal"], ["manufatura", "Manufatura"]]
@@ -50,7 +49,6 @@ const RIGHTS := [["controle", "Controle"], ["acesso", "Acesso"], ["exploracao", 
 const NATURE := ["mineral", "vegetal", "animal"]
 const CATEGORY_ICON := {"mineral": "resources", "vegetal": "ecology", "animal": "animal", "manufatura": "hammer"}
 const NEW_UNITS := ["kg", "t", "unidade"]  # os atalhos do recurso novo; "outra…" abre o campo
-const WARN := Color("#f2c46d")
 const TABS := ["No mapa", "Gerar", "Editar"]
 const TAB_MAP := 0
 const TAB_SUGGEST := 1
@@ -65,7 +63,7 @@ var back_button: Button
 var message: Label
 var list_box: VBoxContainer      # a tela da lista
 var add_row: Control              # "Pôr no mapa": pintar área, marcar ponto, gerar sozinho
-signal tutorial_requested         # o botão "?" do cabeçalho
+signal tutorial_requested         # o botão "?" da barra da janela
 var query: LineEdit
 var types: VBoxContainer         # os dois grupos, uma linha (botão) por recurso
 var empty_list: Label
@@ -179,7 +177,7 @@ func _init() -> void:
 	_dot.stretch_mode = TextureRect.STRETCH_KEEP_CENTERED
 	_dot.custom_minimum_size = Vector2(24, 24)
 	head.add_child(_dot)
-	title = _heading(head, "RECURSOS")
+	title = _heading(head, "")
 	title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	title.clip_text = true
 	menu_button = MenuButton.new()
@@ -190,13 +188,11 @@ func _init() -> void:
 	head.add_child(menu_button)
 	menu_button.about_to_popup.connect(_fill_menu)
 	menu_button.get_popup().id_pressed.connect(_on_menu)
-	_button(head, "?", func() -> void: tutorial_requested.emit()).tooltip_text = "Ver como funcionam os recursos"
-	_button(head, "✕", func() -> void: closed.emit())
 	subtitle = _note(box, "")
 	subtitle.modulate = Color(1, 1, 1, 0.7)
 	subtitle.hide()
 	message = _note(box, "")
-	message.modulate = Color(1.0, 0.85, 0.4)
+	message.add_theme_color_override("font_color", UiKit.WARN_INK)
 	message.hide()
 
 	_build_list(box)
@@ -226,7 +222,7 @@ func _build_list(box: VBoxContainer) -> void:
 
 	new_toggle = _button(browse_box, "＋ Novo recurso", Callable())
 	new_toggle.toggle_mode = true
-	new_toggle.add_theme_stylebox_override("normal", UiKit.active_style())
+	UiKit.primary(new_toggle)
 	new_toggle.custom_minimum_size.y = 40
 	new_box = _column(browse_box)
 	new_box.add_theme_constant_override("separation", 8)
@@ -247,7 +243,7 @@ func _build_list(box: VBoxContainer) -> void:
 	_all_rows = _column(all_box)
 	_all_rows.add_theme_constant_override("separation", 4)
 	_all_warning = _note(all_box, "")
-	_all_warning.add_theme_color_override("font_color", Color("#f2c46d"))
+	_all_warning.add_theme_color_override("font_color", UiKit.WARN_INK)
 	var changes := PanelContainer.new()
 	changes.add_theme_stylebox_override("panel", UiKit.card_style())
 	all_box.add_child(changes)
@@ -257,7 +253,7 @@ func _build_list(box: VBoxContainer) -> void:
 	all_actions = HBoxContainer.new()
 	var drop := _button(all_actions, "Descartar", func() -> void: discard_all_requested.emit())
 	all_apply_button = _button(all_actions, "Aplicar", func() -> void: apply_all_requested.emit())
-	all_apply_button.add_theme_stylebox_override("normal", UiKit.active_style())
+	UiKit.primary(all_apply_button)
 	for pair in [[drop, 1.0], [all_apply_button, 2.0]]:
 		pair[0].size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		pair[0].size_flags_stretch_ratio = pair[1]
@@ -297,7 +293,7 @@ func _build_new(box: VBoxContainer) -> void:
 	new_profile.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	box.add_child(new_profile)
 	new_create = _button(box, "Criar", _create)
-	new_create.add_theme_stylebox_override("normal", UiKit.active_style())
+	UiKit.primary(new_create)
 	new_create.custom_minimum_size.y = 40
 	_note(box, "Modelos prontos (já sabem onde procurar no mapa):").modulate = Color(1, 1, 1, 0.7)
 	var ready := HFlowContainer.new()
@@ -325,6 +321,7 @@ func _choice_card(parent: Control, icon_name: String, heading: String, about: St
 	body.add_child(top)
 	var icon := TextureRect.new()
 	icon.texture = UiIcons.get_icon(icon_name, 18)
+	icon.modulate = UiKit.ACCENT
 	icon.stretch_mode = TextureRect.STRETCH_KEEP_CENTERED
 	top.add_child(icon)
 	var name_label := Label.new()
@@ -333,7 +330,7 @@ func _choice_card(parent: Control, icon_name: String, heading: String, about: St
 	var line := Label.new()
 	line.text = about
 	line.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	line.add_theme_font_size_override("font_size", 12)
+	line.add_theme_font_size_override("font_size", 14)
 	line.modulate.a = 0.7
 	body.add_child(line)
 	for node in [body, top, icon, name_label, line]:
@@ -422,7 +419,7 @@ func _build_type(box: VBoxContainer) -> void:
 		b.expand_icon = false
 		b.custom_minimum_size = Vector2(0, 64)
 		b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		b.add_theme_font_size_override("font_size", 13)
+		b.add_theme_font_size_override("font_size", 14)
 		b.tooltip_text = spec[2]
 	_section_title(map_page, "Onde está")
 	empty_occurrences = _note(map_page, "Ainda não está no mapa. Escolha um dos três caminhos acima.")
@@ -459,7 +456,7 @@ func _build_type(box: VBoxContainer) -> void:
 	fixed_check = CheckButton.new()
 	fixed_check.text = "Proteger: gerar de novo não mexe neste"
 	fixed_check.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	fixed_check.add_theme_font_size_override("font_size", 13)
+	fixed_check.add_theme_font_size_override("font_size", 14)
 	fixed_check.toggled.connect(func(on: bool) -> void: fixed_toggled.emit(on))
 	occurrence_box.add_child(fixed_check)
 	var links := _row(occurrence_box)
@@ -539,7 +536,7 @@ func _build_edit(page: VBoxContainer) -> void:
 
 	var save := _button(page, "Salvar alterações", func() -> void:
 		type_saved.emit(type_name.text, type_description.text, _category_code(type_category), _unit_text(), type_color.color))
-	save.add_theme_stylebox_override("normal", UiKit.active_style())
+	UiKit.primary(save)
 	save.custom_minimum_size.y = 40
 
 	page.add_child(HSeparator.new())
@@ -647,13 +644,13 @@ func _build_types() -> void:
 		var icon := TextureRect.new()
 		icon.texture = UiIcons.get_icon(g[2], 16)
 		icon.stretch_mode = TextureRect.STRETCH_KEEP_CENTERED
-		icon.modulate = UiKit.BRASS
+		icon.modulate = UiKit.ACCENT
 		head.add_child(icon)
-		var name_label := _heading(head, String(g[0]).to_upper())
-		name_label.add_theme_font_size_override("font_size", 13)
+		var name_label := _heading(head, String(g[0]))
+		name_label.add_theme_font_size_override("font_size", 14)
 		var hint := Label.new()
 		hint.text = g[1]
-		hint.add_theme_font_size_override("font_size", 12)
+		hint.add_theme_font_size_override("font_size", 14)
 		hint.modulate.a = 0.65
 		head.add_child(hint)
 		for c in g[3]:
@@ -704,7 +701,7 @@ func _type_row(t: Dictionary) -> void:
 	var icon := TextureRect.new()
 	icon.texture = UiIcons.get_icon(CATEGORY_ICON.get(_category_of(t), "resources"), 20)
 	icon.stretch_mode = TextureRect.STRETCH_KEEP_CENTERED
-	icon.modulate = _color(t.rgb)
+	icon.modulate = UiKit.on_light(_color(t.rgb))
 	line.add_child(icon)
 	var names := VBoxContainer.new()
 	names.add_theme_constant_override("separation", -4)
@@ -720,9 +717,9 @@ func _type_row(t: Dictionary) -> void:
 		names.add_child(l)
 	var meta := Label.new()
 	meta.text = state
-	meta.add_theme_font_size_override("font_size", 12)
+	meta.add_theme_font_size_override("font_size", 14)
 	if missing:
-		meta.add_theme_color_override("font_color", WARN)
+		meta.add_theme_color_override("font_color", UiKit.WARN_INK)
 	else:
 		meta.modulate.a = 0.65
 	line.add_child(meta)
@@ -759,7 +756,7 @@ func show_type(t: Dictionary) -> void:
 	_renewable = open and t.category != "manufatura" and bool(t.get("renewable", false))
 	if open:
 		_dot.texture = UiIcons.get_icon(CATEGORY_ICON.get(_category_of(t), "resources"), 20)
-		_dot.modulate = _color(t.rgb)
+		_dot.modulate = UiKit.on_light(_color(t.rgb))
 		tab_buttons[TAB_MAP].text = "Produção" if _made else "%s · %d" % [TABS[TAB_MAP], int(t.get("count", 0))]
 		_reserve_unit.text = String(t.unit)
 		var count := int(t.get("count", 0))
@@ -769,7 +766,7 @@ func show_type(t: Dictionary) -> void:
 		if _made and tab == TAB_SUGGEST:
 			show_tab(TAB_MAP)
 	_sync_footer.call_deferred()
-	title.text = String(t.name).to_upper() if open else "RECURSOS"
+	title.text = String(t.name) if open else ""  # na lista, o nome já está na barra da janela
 	if not open:
 		_type = 0
 		return
@@ -818,9 +815,9 @@ func show_occurrences(rows: Array, selected: int) -> void:
 		row.add_theme_font_size_override("font_size", 14)
 		row.icon = UiIcons.get_icon("patch" if o.kind == "area" else "place", 16)
 		for state in ["icon_normal_color", "icon_hover_color", "icon_pressed_color", "icon_focus_color"]:
-			row.add_theme_color_override(state, _color(o.rgb))
+			row.add_theme_color_override(state, UiKit.on_light(_color(o.rgb)))
 		if not _renewable and is_nan(float(o.get("reserve", NAN))):
-			row.add_theme_color_override("font_color", WARN)  # sem quantidade: as cidades não extraem daqui
+			row.add_theme_color_override("font_color", UiKit.WARN_INK)  # sem quantidade: as cidades não extraem daqui
 		row.set_meta("id", id)
 		if chosen:
 			row.add_theme_stylebox_override("normal", UiKit.active_style())
@@ -1099,7 +1096,7 @@ func _all_row(e: Dictionary) -> void:
 		small.clip_text = true
 		small.tooltip_text = small.text
 		small.mouse_filter = Control.MOUSE_FILTER_PASS
-		small.add_theme_font_size_override("font_size", 12)
+		small.add_theme_font_size_override("font_size", 14)
 		small.modulate.a = 0.65
 		body.add_child(small)
 
@@ -1175,7 +1172,7 @@ func _note(parent: Control, text: String) -> Label:
 	l.text = text
 	l.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	l.custom_minimum_size = Vector2(WIDTH - 40, 0)
-	l.add_theme_font_size_override("font_size", 13)
+	l.add_theme_font_size_override("font_size", 14)
 	parent.add_child(l)
 	return l
 

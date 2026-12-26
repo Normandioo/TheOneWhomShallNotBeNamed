@@ -6,6 +6,7 @@ const DateField = preload("res://scripts/ui/date_field.gd")
 const EntityPicker = preload("res://scripts/ui/entity_picker.gd")
 const DiplomacyLegend = preload("res://scripts/ui/diplomacy_legend.gd")
 const Calendar = preload("res://scripts/world/calendar.gd")
+const UiKit = preload("res://scripts/ui/ui_kit.gd")
 const ALWAYS := -9223372036854775807 - 1
 const FOREVER := 9223372036854775807
 
@@ -101,7 +102,7 @@ func _editor(rows: Array, info: Dictionary, other: int) -> void:
 	note_button.visible = info.can_note
 	message = _text(self, "", 1.0)
 	message.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	message.modulate = Color(1.0, 0.8, 0.5)
+	message.add_theme_color_override("font_color", UiKit.WARN_INK)
 	message.hide()
 
 	if info.history.is_empty():

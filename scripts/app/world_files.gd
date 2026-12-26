@@ -54,6 +54,7 @@ func _confirm_import(dir: String) -> void:
 	var ask := UiKit.themed(ConfirmationDialog.new())
 	ask.dialog_text = "Trocar o mundo aberto pelo de\n%s?\n\nO mundo atual fica guardado ao lado do banco como .antes-importacao." % dir
 	ask.ok_button_text = "Importar"
+	ask.cancel_button_text = "Cancelar"
 	ask.confirmed.connect(func() -> void: import_world(dir))
 	ask.canceled.connect(ask.queue_free)
 	main.hud.add_child(ask)

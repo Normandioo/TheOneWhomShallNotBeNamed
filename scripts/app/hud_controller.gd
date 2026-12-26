@@ -1,111 +1,180 @@
 extends RefCounted
-## O alto da tela: monta os números e os avisos do cadastro selecionado, leva cada botão de categoria à janela da esquerda e mantém
-## só uma janela aberta por vez (a ficha, os Registros, os recursos, os povoados ou a crônica). Não guarda dado do mundo: lê o que o DomainHub releu.
+## As janelas soltas. Leva cada botão do menu à janela dele, arruma as janelas abertas (várias ao mesmo tempo) e põe na ficha os avisos do
+## que falta no cadastro dela. Não guarda dado do mundo: lê o que o DomainHub releu.
 
 const UiKit = preload("res://scripts/ui/ui_kit.gd")
 const UiIcons = preload("res://scripts/ui/ui_icons.gd")
 const LayerPanel = preload("res://scripts/ui/layer_panel.gd")
+const WindowBar = preload("res://scripts/ui/window_bar.gd")
 
 signal layout_changed
 
-## categoria do alto -> página da ficha
-const PAGE := {"ficha": "Ficha", "governo": "Governo", "povo": "Povo", "populacao": "População", "territorio": "Território", "calendarios": "Calendários"}
+## aviso do selecionado -> página da ficha
+const PAGE := {"ficha": "Ficha", "governo": "Governo", "povo": "Povo", "populacao": "População", "territorio": "Território", "divisoes": "Subdivisões"}
 const COVERED := ["pais", "provincia", "municipio"]
-const WORLD_COLOR := Color("#4f7d8c")
-const NAME_LIMIT := 22
+const GAP := 8.0  # entre as janelas, e entre elas e a borda da tela
 
-var alerts := HBoxContainer.new()  # os avisos do selecionado, sob o bloco do alto à direita (o Main o põe no HUD)
-var paint_new := Callable()        # sem seleção, "Território" pinta uma região nova
+var alerts := HFlowContainer.new()  # os avisos do selecionado, no começo da ficha
+var layer := Control.new()         # as janelas, da de trás para a da frente (o Main a põe no HUD)
+var bars := {}                     # chave da janela -> WindowBar
+var _set_open := {}                # chave da janela -> func(open: bool)
 var _top
 var _hub
 var _sheet
-var _search
-var _resources
-var _resource_panel
-var _production
-var _settlement_panel
 var _territories
-var _chronicle
-var _chronicle_panel
-var _summary := ""
-var _data := {}  # {sheet, geo} do selecionado; vazio = nenhum
-var _switching := false
+var _shown := 0  # o cadastro da ficha; 0 = nenhum
 
 
-func setup(top_hud, hub, search, resources, resource_panel, production, settlement_panel, territories, chronicle, chronicle_panel) -> void:
+## Um painel vira janela solta. set_open(open: bool): como ela se abre e se fecha (cada uma larga o que estava fazendo).
+func add(key: String, panel: PanelContainer, title: String, size: Vector2, set_open: Callable) -> void:
+	var bar := WindowBar.new(panel, title, size)
+	bars[key] = bar
+	_set_open[key] = set_open
+	layer.add_child(panel)
+	bar.close_requested.connect(set_open.bind(false))
+	bar.changed.connect(func() -> void: layout_changed.emit())
+	panel.visibility_changed.connect(_on_window.bind(bar))
+	panel.minimum_size_changed.connect(func() -> void: layout_changed.emit.call_deferred())  # um texto que ainda não tem largura pede altura demais por um quadro
+
+
+func setup(top_hud, hub, search, territories) -> void:
 	_top = top_hud
 	_hub = hub
 	_sheet = hub.sheet
-	_search = search
-	_resources = resources
-	_resource_panel = resource_panel
-	_production = production
-	_settlement_panel = settlement_panel
 	_territories = territories
-	_chronicle = chronicle
-	_chronicle_panel = chronicle_panel
-	alerts.add_theme_constant_override("separation", 6)
-	alerts.resized.connect(func() -> void: layout_changed.emit())
-	_top.category_pressed.connect(press)
-	_top.emblem_pressed.connect(func() -> void:
-		if _hub.current() != 0:
-			_show_page("Ficha"))
-	_top.clear_pressed.connect(_hub.deselect)
-	_search.summary_changed.connect(func(text: String) -> void:
-		_summary = text
-		if _data.is_empty():
-			_show_world())
+	alerts.add_theme_constant_override("h_separation", 6)
+	alerts.add_theme_constant_override("v_separation", 6)
+	_sheet.add_notices(alerts)
+	_top.window_pressed.connect(press)
 	_hub.sheet_loaded.connect(func(sheet: Dictionary, geo: Dictionary) -> void:
-		_data = {"sheet": sheet, "geo": geo}
-		_show_selection())
+		var other: bool = _shown != int(sheet.id)
+		_shown = int(sheet.id)
+		bars["sheet"].set_title(String(sheet.name))
+		for page in _sheet.PAGES:
+			bars["sheet_" + page].set_title("%s · %s" % [sheet.name, _sheet.PAGES[page][0]])
+		if other:  # reler o mesmo cadastro (o relógio andou) não puxa a ficha para a frente
+			_sheet.move_to_front()
+		_set_alerts(_warnings(sheet, geo, String(sheet.kind) in COVERED)))
 	_hub.selection_cleared.connect(func() -> void:
-		_data = {}
-		_show_world())
-	for pair in [["sheet", _sheet], ["search", _search], ["resources", _resource_panel], ["settlements", _settlement_panel], ["chronicle", _chronicle_panel]]:
-		pair[1].visibility_changed.connect(_on_window.bind(pair[0], pair[1]))
-	_sheet.page_changed.connect(func(_page: String) -> void: _mark())
-	_show_world()
-
-
-## Um botão de categoria (ou um número do alto): abre a janela dele; apertar o da janela já aberta a fecha.
-func press(key: String) -> void:
-	match key:
-		"recursos":
-			_resources.set_open(not _resource_panel.visible)
-		"economia":
-			_production.set_open(not _settlement_panel.visible)
-		_:
-			var page: String = PAGE[key]
-			if _hub.current() == 0:
-				if key == "territorio" and paint_new.is_valid():
-					paint_new.call()
-				elif key == "calendarios":
-					_search.calendars_requested.emit()
-			elif _sheet.visible and _sheet.active_page() == page:
-				_sheet.dismiss()
-			elif key == "calendarios" and not _sheet.has_page(page):
-				_search.calendars_requested.emit()
-			else:
-				_show_page(page)
+		_shown = 0)
+	search.entity_chosen.connect(func(_id: int) -> void: reveal("sheet"))
+	_sheet.page_changed.connect(func(page: String) -> void: reveal("sheet_" + page))
 	_mark()
 
 
-## Abre ou fecha os Registros (o botão do alto e a tecla O).
-func toggle_registry() -> void:
-	_search.visible = not _search.visible
+## Um botão do menu.
+func press(key: String) -> void:
+	toggle(key)
+	_mark()
 
 
-## Há uma janela aberta à esquerda?
+## Abre a janela de uma página da ficha do selecionado; com ela já à vista, fecha.
+func press_page(key: String) -> void:
+	if _hub.current() == 0:
+		return
+	if _sheet.is_page_open(PAGE[key]):
+		toggle("sheet_" + PAGE[key])
+	else:
+		_show_page(PAGE[key])
+
+
+## O botão de uma janela: fechada, abre; minimizada ou atrás de outra, vem para a frente; à vista, fecha.
+func toggle(key: String) -> void:
+	var bar: WindowBar = bars[key]
+	if bar.panel.visible and (bar.minimized or _covered(bar.panel)):
+		reveal(key)
+	else:
+		_set_open[key].call(not bar.panel.visible)
+
+
+func _covered(panel: Control) -> bool:
+	return layer.get_children().slice(panel.get_index() + 1).any(func(other): return other.visible and other.get_rect().intersects(panel.get_rect()))
+
+
+## Uma janela aberta volta a ficar inteira e na frente das outras.
+func reveal(key: String) -> void:
+	bars[key].set_minimized(false)
+	bars[key].panel.move_to_front()
+	layout_changed.emit()
+
+
+## Há uma janela aberta?
 func window_open() -> bool:
-	return _sheet.visible or _search.visible or _resource_panel.visible or _settlement_panel.visible or _chronicle_panel.visible
+	return bars.values().any(func(bar): return bar.panel.visible)
 
 
+## Fecha todas.
 func close_window() -> void:
-	_sheet.dismiss() if _sheet.visible else null
-	_search.visible = false
-	_resources.set_open(false)
-	_production.set_open(false)
-	_chronicle.set_open(false)
+	for bar in bars.values():
+		if bar.panel.visible:
+			bar.close_requested.emit()
+
+
+## Fecha só a da frente (Esc).
+func close_top() -> void:
+	for i in range(layer.get_child_count() - 1, -1, -1):
+		var panel := layer.get_child(i)
+		if panel.visible:
+			for bar in bars.values():
+				if bar.panel == panel:
+					bar.close_requested.emit()
+			return
+
+
+# --- o lugar de cada janela -----------------------------------------------------------------------------------------
+
+## Põe as janelas no espaço livre (area). A que o usuário não mexeu fica no lugar que ganhou ao abrir; a que
+## ele arrastou só é impedida de sumir pela borda. taken: o que elas não devem cobrir ao abrir (o tempo).
+func arrange(area: Rect2, taken: Array) -> void:
+	for bar: WindowBar in bars.values():
+		if not bar.panel.visible:
+			continue
+		if not bar.moved:
+			if bar.slot.x < 0.0:
+				bar.slot = _free_slot(bar, area, taken)
+			bar.panel.position = area.position + bar.slot
+		if not bar.minimized:
+			if not bar.stretched and bar.panel.has_method("fit_height"):  # a ficha tem a altura do que mostra
+				bar.wanted.y = bar.panel.fit_height()
+			bar.panel.size = Vector2(bar.wanted.x, minf(bar.wanted.y, area.size.y - GAP - (0.0 if bar.moved else bar.slot.y)))
+		var hold := 90.0  # o pedaço da barra que sempre fica ao alcance do mouse
+		bar.panel.position = bar.panel.position.clamp(Vector2(hold - bar.panel.size.x, 0.0), Vector2(layer.size.x - hold, area.end.y - bar.size.y))
+
+
+## O primeiro lugar livre, da esquerda para a direita e depois de cima para baixo; sem lugar, em escada por cima das outras, ao lado da primeira.
+func _free_slot(bar: WindowBar, area: Rect2, taken: Array) -> Vector2:
+	var others: Array = _open_rects(bar)
+	var columns := [GAP]
+	var rows := [0.0]
+	for r: Rect2 in others:
+		columns.append(r.end.x + GAP)
+	for r: Rect2 in others + taken:
+		rows.append(maxf(r.end.y + GAP - area.position.y, 0.0))
+	columns.sort()
+	rows.sort()
+	for y: float in rows:
+		for x: float in columns:
+			var here := Rect2(area.position + Vector2(x, y), Vector2(bar.wanted.x, minf(bar.wanted.y, area.size.y - GAP)))
+			if here.end.x <= area.end.x and here.end.y <= area.end.y and not (others + taken).any(func(r): return here.intersects(r)):
+				return Vector2(x, y)
+	var side: float = columns[1] if columns.size() > 1 and columns[1] + bar.wanted.x <= area.size.x else GAP
+	return Vector2(side, 0.0) + Vector2(1, 1) * 34.0 * others.size()
+
+
+func _open_rects(except: WindowBar = null) -> Array:
+	return bars.values().filter(func(bar): return bar != except and bar.panel.visible and (bar.moved or bar.slot.x >= 0.0)).map(func(bar): return bar.panel.get_rect())
+
+
+## Até onde as janelas encostadas na esquerda ocupam a faixa de y0 a y1: a legenda e o ponto fixado ficam ao lado delas. Quando elas
+## passam da metade da tela, 0: ficam por cima.
+func left_edge(y0: float, y1: float) -> float:
+	var edge := 0.0
+	var rects := _open_rects()
+	rects.sort_custom(func(a, b): return a.position.x < b.position.x)
+	for r: Rect2 in rects:
+		if r.position.x <= edge + GAP * 2.0 and r.end.y > y0 and r.position.y < y1:
+			edge = maxf(edge, r.end.x)
+	return edge if edge <= layer.size.x * 0.5 else 0.0
 
 
 func _show_page(page: String) -> void:
@@ -114,98 +183,23 @@ func _show_page(page: String) -> void:
 		_hub.refresh_sheet()
 
 
-## Uma janela apareceu: as outras saem.
-func _on_window(which: String, panel: Control) -> void:
-	if not _switching and panel.visible:
-		_switching = true
-		if which != "sheet" and _sheet.visible:
-			_sheet.dismiss()
-		if which != "search":
-			_search.visible = false
-		if which != "resources" and _resource_panel.visible:
-			_resources.set_open(false)
-		if which != "settlements" and _settlement_panel.visible:
-			_production.set_open(false)
-		if which != "chronicle" and _chronicle_panel.visible:
-			_chronicle.set_open(false)
-		_switching = false
-	_mark()
+## Uma janela abriu (vem para a frente, num lugar livre) ou fechou.
+func _on_window(bar: WindowBar) -> void:
+	if bar.panel.visible:
+		bar.panel.move_to_front()
+	else:
+		bar.set_minimized(false)
+		bar.slot = Vector2(-1, -1)
+	if _top != null:
+		_mark()
 	layout_changed.emit()
 
 
 func _mark() -> void:
-	var active := ""
-	if _resource_panel.visible:
-		active = "recursos"
-	elif _settlement_panel.visible:
-		active = "economia"
-	elif _sheet.visible:
-		for key in PAGE:
-			if PAGE[key] == _sheet.active_page():
-				active = key
-	_top.set_active(active)
+	_top.set_active(bars.keys().filter(func(key): return bars[key].panel.visible))
 
 
-# --- o que o alto mostra --------------------------------------------------------------------------------------------
-
-func _show_world() -> void:
-	var stats: Array = []
-	if _summary != "":
-		stats.append({"icon": "world", "text": _summary, "tip": "O mundo inteiro"})
-	stats.append({"icon": "navigate", "text": "Clique num país no mapa", "tip": "Os números e as categorias passam a ser os do país clicado"})
-	_top.show_info({"name": "Mundo", "color": WORLD_COLOR, "selected": false, "stats": stats,
-		"enabled": {"territorio": true, "recursos": true, "economia": true, "calendarios": true}})
-	_set_alerts([])
-	_mark()
-
-
-func _show_selection() -> void:
-	var sheet: Dictionary = _data.sheet
-	var geo: Dictionary = _data.geo
-	var kind := String(sheet.kind)
-	var covered := kind in COVERED
-	var info: Dictionary = geo.get("territory", {})
-	var color := Color("#6e86d8")
-	if info.has("color"):
-		var c := int(info.color)
-		color = Color8((c >> 16) & 255, (c >> 8) & 255, c & 255)
-	var enabled := {"ficha": true, "governo": true, "povo": covered, "populacao": true, "territorio": true,
-		"recursos": true, "economia": true, "calendarios": true}
-	_top.show_info({"name": String(sheet.name), "color": color, "selected": true, "enabled": enabled,
-		"labels": {} if covered else {"governo": "Relações"}, "stats": _stats(sheet, geo, covered)})
-	_set_alerts(_warnings(sheet, geo, covered))
-	_mark()
-
-
-func _stats(sheet: Dictionary, geo: Dictionary, covered: bool) -> Array:
-	var out: Array = []
-	var kind := String(sheet.kind)
-	var area := float(geo.get("territory", {}).get("area_km2", 0.0))
-	if covered:
-		var pop: Dictionary = sheet.population
-		out.append({"icon": "population", "key": "populacao", "tip": "População total na data mostrada", "warn": not pop.has_total,
-			"text": _thousands(pop.total) if pop.has_total else "sem total"})
-	else:
-		out.append({"icon": "file", "key": "ficha", "tip": "Tipo do cadastro", "text": UiKit.entry_label(kind, String(sheet.get("label", "")))})
-	if geo.has("territory"):
-		out.append({"icon": "area", "key": "territorio", "tip": "Área do território: %s km²" % _thousands(area), "text": _area_text(area)})
-	if not covered:
-		return out
-	if kind != "municipio":
-		var count: int = geo.get("division", []).size()
-		out.append({"icon": "government", "key": "territorio", "tip": "Subdivisões logo abaixo",
-			"text": "%d %s" % [count, "divisão" if count == 1 else "divisões"]})
-	var cities: int = geo.get("cities", []).size()
-	out.append({"icon": "organization", "key": "populacao", "tip": "Cidades", "text": "%d cidade%s" % [cities, "" if cities == 1 else "s"]})
-	var composition: Dictionary = geo.get("composition", {})
-	for spec in [["cultura", "culture", "Maior cultura"], ["religiao", "religion", "Maior religião"], ["idioma", "language", "Idioma mais presente"]]:
-		var rows: Array = composition.get(spec[0], [])
-		if not rows.is_empty():
-			var share := "%d%%" % roundi(float(rows[0].share) * 100.0)
-			out.append({"icon": spec[1], "key": "povo", "tip": "%s (pela área no mapa): %s, %s" % [spec[2], rows[0].name, share],
-				"text": "%s %s" % [_short(String(rows[0].name)), share]})
-	return out
-
+# --- os avisos do selecionado, dentro da ficha ------------------------------------------------------------------------
 
 ## O que falta no selecionado: [{text, key, count}].
 func _warnings(sheet: Dictionary, geo: Dictionary, covered: bool) -> Array:
@@ -218,7 +212,7 @@ func _warnings(sheet: Dictionary, geo: Dictionary, covered: bool) -> Array:
 	if String(sheet.kind) == "pais" and provinces != null:
 		var empty: int = geo.get("division", []).filter(func(d): return String(d.kind) == "provincia" and int(d.id) <= 65535 and provinces.AreaKm2(int(d.id)) <= 0.0).size()
 		if empty > 0:
-			out.append({"key": "territorio", "count": empty, "text": "%d %s sem território" % [empty, "divisão" if empty == 1 else "divisões"]})
+			out.append({"key": "divisoes", "count": empty, "text": "%d %s sem território" % [empty, "divisão" if empty == 1 else "divisões"]})
 	var pop: Dictionary = sheet.population
 	if not pop.has_total:
 		out.append({"key": "populacao", "count": 0, "text": "Sem população total"})
@@ -233,30 +227,17 @@ func _set_alerts(list: Array) -> void:
 		c.queue_free()
 	for a in list:
 		var b := Button.new()
-		b.icon = UiIcons.get_icon("warning", 20)
-		b.text = str(a.count) if a.count > 0 else ""
-		b.custom_minimum_size = Vector2(44, 40)
+		b.icon = UiIcons.get_icon("warning", 18)
+		b.text = a.text
+		b.add_theme_font_size_override("font_size", 14)
 		b.tooltip_text = a.text
-		b.add_theme_stylebox_override("normal", UiKit.metal_style(Color("#3a2c22"), 8, 4))
-		b.add_theme_color_override("icon_normal_color", Color("#f2c46d"))
-		b.add_theme_color_override("icon_hover_color", Color("#ffd98a"))
+		for state in ["icon_normal_color", "icon_hover_color", "icon_pressed_color", "icon_focus_color"]:
+			b.add_theme_color_override(state, UiKit.WARN_INK)
 		var key: String = a.key
 		b.pressed.connect(func() -> void: _show_page(PAGE[key]))
 		alerts.add_child(b)
-	alerts.reset_size.call_deferred()
+	alerts.get_parent().visible = not list.is_empty()
 
 
 static func _thousands(v: float) -> String:
 	return LayerPanel._thousands(roundi(v))
-
-
-static func _area_text(km2: float) -> String:
-	if km2 <= 0.0:
-		return "sem território"
-	if km2 >= 1e6:
-		return ("%.2f mi km²" % (km2 / 1e6)).replace(".", ",")
-	return "%s km²" % _thousands(km2)
-
-
-static func _short(text: String) -> String:
-	return text if text.length() <= NAME_LIMIT else text.left(NAME_LIMIT - 1) + "…"

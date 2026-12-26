@@ -1,6 +1,6 @@
 extends PanelContainer
 ## A barra do modo "pintar território", embaixo ao centro, numa linha: o país, a ferramenta (pincel, balde, borracha, conta-gotas ou fronteira), o raio e "só em terra"
-## e as ações do território (unir, importar PNG, crescer, assentar), só com ícone, e Concluir. A área pintada fica no tooltip do nome do país.
+## e as ações do território (unir, importar PNG, crescer, assentar) e Concluir. A área pintada fica no tooltip do nome do país.
 ## Só mostra e pede: avisa por sinal; quem pinta é o DomainHub. Esc termina. Ctrl+Z e Ctrl+Y desfazem e refazem (a pilha é a mesma do terreno).
 
 const UiKit = preload("res://scripts/ui/ui_kit.gd")
@@ -38,6 +38,7 @@ const TIPS := {
 var radius_km := 300.0
 var land_only := true
 var protect_check: CheckBox
+var _land_check: CheckBox
 var mode := "pincel"
 
 var _title: Label
@@ -67,7 +68,10 @@ func _init() -> void:
 	box.add_theme_constant_override("separation", 6)
 	add_child(box)
 
-	# Uma linha só: o país, as ferramentas (só o ícone; o nome e a dica ficam no tooltip), o raio e "só em terra", "Mais" e Concluir.
+	# Em cima, o país e o que é só da fronteira; embaixo, as ferramentas (o ícone com o nome), o raio, as travas, as ações e Concluir.
+	var head := HBoxContainer.new()
+	head.add_theme_constant_override("separation", 6)
+	box.add_child(head)
 	var row := HBoxContainer.new()
 	row.add_theme_constant_override("separation", 6)
 	box.add_child(row)
@@ -77,16 +81,19 @@ func _init() -> void:
 	_title.add_theme_font_size_override("font_size", 15)
 	UiKit.style_heading(_title)
 	_title.mouse_filter = Control.MOUSE_FILTER_PASS
-	row.add_child(_title)
+	_title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	head.add_child(_title)
 	_area = Label.new()
 	_area.visible = false
-	row.add_child(_area)
+	head.add_child(_area)
+	_boundary_controls = HBoxContainer.new()  # só na ferramenta Fronteira: a fronteira, o traço e o "Outro lado"
+	_boundary_controls.add_theme_constant_override("separation", 6)
+	head.add_child(_boundary_controls)
+	_build_boundary_controls(_boundary_controls)
 	var group := ButtonGroup.new()
 	for m in MODES:
 		var b := Button.new()
-		b.icon = UiIcons.get_icon(ICONS[m[0]], 20)
-		b.icon_alignment = HORIZONTAL_ALIGNMENT_CENTER
-		b.custom_minimum_size = Vector2(38, 34)
+		_named(b, ICONS[m[0]], m[1])
 		b.tooltip_text = "%s: %s" % [m[1], TIPS.get(m[0], "Desenha uma fronteira à mão, aberta ou como contorno fechado.")]
 		b.toggle_mode = true
 		b.button_group = group
@@ -100,8 +107,11 @@ func _init() -> void:
 	_brush_controls.add_theme_constant_override("separation", 8)
 	row.add_child(_brush_controls)
 	_brush_controls.add_child(VSeparator.new())
+	var radius_box := VBoxContainer.new()
+	radius_box.alignment = BoxContainer.ALIGNMENT_CENTER
+	_brush_controls.add_child(radius_box)
 	_radius_label = Label.new()
-	_brush_controls.add_child(_radius_label)
+	radius_box.add_child(_radius_label)
 	var slider := HSlider.new()
 	slider.min_value = 20.0
 	slider.max_value = 2500.0
@@ -113,33 +123,35 @@ func _init() -> void:
 		radius_km = v
 		_show_radius()
 		radius_changed.emit(v))
-	_brush_controls.add_child(slider)
+	radius_box.add_child(slider)
+	row.add_child(VSeparator.new())
+	var checks := VBoxContainer.new()
+	checks.alignment = BoxContainer.ALIGNMENT_CENTER
+	checks.add_theme_constant_override("separation", 0)
+	row.add_child(checks)
 	var land := CheckBox.new()
+	_land_check = land
 	land.text = "Só em terra"
 	land.tooltip_text = "Pinta só onde a altitude é de terra: a costa do país segue a costa do mapa."
 	land.button_pressed = land_only
 	land.toggled.connect(func(on: bool) -> void:
 		land_only = on
 		land_only_changed.emit(on))
-	_brush_controls.add_child(land)
+	checks.add_child(land)
 	protect_check = CheckBox.new()
 	protect_check.text = "Não invadir"
 	protect_check.tooltip_text = "A pintura para na fronteira dos outros: dá para passar o pincel por cima que ela encosta sem tomar nada. Desligue para conquistar território."
 	protect_check.button_pressed = true
 	protect_check.toggled.connect(func(on: bool) -> void: protect_changed.emit(on))
-	row.add_child(protect_check)
-	_boundary_controls = HBoxContainer.new()  # só na ferramenta Fronteira: a fronteira, o traço e o "Outro lado"
-	_boundary_controls.add_theme_constant_override("separation", 6)
-	row.add_child(_boundary_controls)
-	_build_boundary_controls(_boundary_controls)
+	checks.add_child(protect_check)
 	var spacer := Control.new()
 	spacer.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	row.add_child(spacer)
 	row.add_child(VSeparator.new())
-	# As ações do território, só com ícone (o nome e a dica ficam no tooltip): unir, importar PNG e as fronteiras naturais.
+	# As ações do território (a explicação fica no tooltip): unir, importar PNG e as fronteiras naturais.
 	_merge_button = MenuButton.new()
-	_merge_button.icon = UiIcons.get_icon("merge", 20)
-	_merge_button.custom_minimum_size = Vector2(38, 34)
+	_merge_button.flat = false
+	_named(_merge_button, "merge", "Unir")
 	_merge_button.tooltip_text = "Unir a este: escolha o cadastro cujo território inteiro passa para este (Ctrl+Z desfaz)."
 	_merge_menu = _merge_button.get_popup()
 	_merge_menu.id_pressed.connect(func(i: int) -> void:
@@ -149,33 +161,31 @@ func _init() -> void:
 	_actions.add_theme_constant_override("separation", 6)
 	row.add_child(_actions)
 	_actions.add_child(_merge_button)
-	for spec in [["upload", "Importar PNG: cada mancha de cor de um mapa equiretangular vira uma região que você liga a um cadastro deste nível.", import_requested, null],
-			["grow", "Crescer este país: ocupa a terra sem dono em volta do território e da capital, até onde os vizinhos chegariam antes (800 km de caminho).", grow_requested, false],
-			["grow_all", "Crescer todos: todos os países com território ou capital crescem juntos pela terra sem dono; as divisas caem em serras, rios grandes e estreitos.", grow_requested, true],
-			["snap", "Assentar fronteiras no relevo: leva as fronteiras deste país com os vizinhos para a crista ou o rio grande mais perto (até ~60 km). Não muda a costa.", snap_requested, null]]:
+	for spec in [["upload", "Importar", "Importar PNG: cada mancha de cor de um mapa equiretangular vira uma região que você liga a um cadastro deste nível.", import_requested, null],
+			["grow", "Crescer", "Crescer este país: ocupa a terra sem dono em volta do território e da capital, até onde os vizinhos chegariam antes (800 km de caminho).", grow_requested, false],
+			["grow_all", "Crescer todos", "Crescer todos: todos os países com território ou capital crescem juntos pela terra sem dono; as divisas caem em serras, rios grandes e estreitos.", grow_requested, true],
+			["snap", "Assentar", "Assentar fronteiras no relevo: leva as fronteiras deste país com os vizinhos para a crista ou o rio grande mais perto (até ~60 km). Não muda a costa.", snap_requested, null]]:
 		var ab := Button.new()
-		ab.icon = UiIcons.get_icon(spec[0], 20)
-		ab.custom_minimum_size = Vector2(38, 34)
-		ab.tooltip_text = spec[1]
-		var sig: Signal = spec[2]
-		var arg = spec[3]
+		_named(ab, spec[0], spec[1])
+		ab.tooltip_text = spec[2]
+		var sig: Signal = spec[3]
+		var arg = spec[4]
 		ab.pressed.connect(func() -> void:
 			if arg == null:
 				sig.emit()
 			else:
 				sig.emit(arg))
 		_actions.add_child(ab)
-	row.add_child(VSeparator.new())
 	help_button = Button.new()
 	help_button.text = "?"
-	help_button.custom_minimum_size = Vector2(34, 34)
+	help_button.custom_minimum_size = Vector2(28, 24)
 	help_button.tooltip_text = "Ver como funciona o pincel de território"
 	help_button.pressed.connect(func() -> void: tutorial_requested.emit())
-	row.add_child(help_button)
+	head.add_child(help_button)
 	var done := Button.new()
 	done_button = done
-	done.icon = UiIcons.get_icon("check", 20)
-	done.custom_minimum_size = Vector2(38, 34)
+	_named(done, "check", "Concluir")
+	UiKit.primary(done)
 	done.tooltip_text = "Concluir: sai do modo Pintar território (Esc)"
 	done.pressed.connect(func() -> void: finish_requested.emit())
 	row.add_child(done)
@@ -183,7 +193,7 @@ func _init() -> void:
 	_message = Label.new()  # o retorno das ações (crescer, unir, importar, avisos)
 	_message.autowrap_mode = TextServer.AUTOWRAP_WORD
 	_message.custom_minimum_size = Vector2(300, 0)
-	_message.modulate = Color(1.0, 0.85, 0.55)
+	_message.add_theme_color_override("font_color", UiKit.WARN_INK)
 	_message.visible = false
 	box.add_child(_message)
 	_boundary_status = Label.new()
@@ -194,13 +204,22 @@ func _init() -> void:
 	_update_controls()
 
 
+## Uma ferramenta: o ícone com o nome embaixo, como na barra do relevo.
+static func _named(button: Button, icon_name: String, label: String) -> void:
+	button.text = label
+	button.icon = UiIcons.get_icon(icon_name, 18)
+	button.icon_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	button.vertical_icon_alignment = VERTICAL_ALIGNMENT_TOP
+	button.add_theme_font_size_override("font_size", 14)
+	button.add_theme_constant_override("v_separation", 0)
+
+
 func _ready() -> void:
 	get_viewport().size_changed.connect(_position_panel)
 	minimum_size_changed.connect(_position_panel)
 
 
 func _build_boundary_controls(row: HBoxContainer) -> void:
-	row.add_child(VSeparator.new())
 	_paths = OptionButton.new()
 	_paths.fit_to_longest_item = false
 	_paths.custom_minimum_size.x = 150
@@ -267,6 +286,7 @@ func set_mode(next_mode: String) -> void:
 func _update_controls() -> void:
 	_boundary_controls.visible = mode == "fronteira"
 	_brush_controls.visible = mode != "fronteira"
+	_land_check.visible = mode != "fronteira"
 	_position_panel.call_deferred()
 
 
@@ -315,7 +335,7 @@ func hide_panel() -> void:
 
 
 func _show_radius() -> void:
-	_radius_label.text = "Raio %d km  " % roundi(radius_km)
+	_radius_label.text = "Raio %d km" % roundi(radius_km)
 
 
 func _unhandled_key_input(e: InputEvent) -> void:

@@ -43,7 +43,7 @@ func run() -> void:
 	aren = hub.registry.Create("pais", "Aren")
 	belmar = hub.registry.Create("pais", "Belmar")
 	panel.position = Vector2(0, 0)
-	panel.size = Vector2(SheetPanel.WIDTH, 640)
+	panel.size = Vector2(620, 640)
 	for step in [_write, _filters, _travel, _change, _draft, _limits]:
 		await step.call()
 		if failed:
@@ -53,15 +53,16 @@ func run() -> void:
 	await frames(2)
 
 
-## Os títulos na lista, na ordem da tela.
+## Os títulos na tabela, na ordem da tela.
 func _titles() -> Array:
-	return panel.rows.get_children().map(func(c): return c.get_meta("open").text)
+	return panel.table.ids().map(func(id): return hub.registry.Event(id).title)
 
 
+## Clica na linha com este título.
 func _open_row(title: String) -> void:
-	for c in panel.rows.get_children():
-		if c.get_meta("open").text == title:
-			c.get_meta("open").pressed.emit()
+	panel.table.deselect_all()
+	panel.table._items[panel.table.ids()[_titles().find(title)]].select(0)
+	await frames(2)
 
 
 func _stored() -> int:
@@ -174,11 +175,21 @@ func _filters() -> void:
 		return fail("um ano mal escrito não filtra, e avisa")
 	panel.filter_from.text = ""
 	panel.filter_from.text_changed.emit("")
-	ok("filtros: país, tipo e anos, sozinhos e juntos; um acontecimento comprido aparece em todo ano que tocou")
+	for case in [["SALINAS", ["Guerra do Sal"]], ["belm", ["Tratado do Porto", "Guerra do Sal"]], ["nada disso", []], ["", ["Cometa", "Tratado do Porto", "Guerra do Sal"]]]:
+		panel.query.text = case[0]
+		panel.query.text_changed.emit(case[0])
+		if _titles() != case[1]:
+			return fail("buscar \"%s\" no título, no texto e nos países: %s" % [case[0], _titles()])
+	for case in [["title", ["Cometa", "Guerra do Sal", "Tratado do Porto"]], ["title", ["Tratado do Porto", "Guerra do Sal", "Cometa"]],
+			["from", ["Guerra do Sal", "Tratado do Porto", "Cometa"]], ["from", ["Cometa", "Tratado do Porto", "Guerra do Sal"]]]:
+		panel.table.column_title_clicked.emit(2 if case[0] == "title" else 0, MOUSE_BUTTON_LEFT)
+		if _titles() != case[1]:
+			return fail("clicar no título da coluna ordena, e de novo inverte: %s" % [_titles()])
+	ok("filtros: texto, país, tipo e anos, sozinhos e juntos; um acontecimento comprido aparece em todo ano que tocou; ordenar pela coluna")
 
 
 func _travel() -> void:
-	_open_row("Guerra do Sal")
+	await _open_row("Guerra do Sal")
 	panel.details.date.pressed.emit()
 	if not clock.viewing or clock.shown() != Calendar.to_seconds(90, 2, 5):
 		return fail("ir à data consulta o começo do acontecimento")
@@ -213,19 +224,20 @@ func _travel() -> void:
 	panel.details.date.pressed.emit()
 	if clock.viewing:
 		return fail("a data de agora é o presente, não uma consulta")
+	await _open_row("Tratado do Porto")
 	var country: Button = null
-	for b in panel.rows.find_children("*", "Button", true, false):
+	for b in panel.detail_box.find_children("*", "Button", true, false):
 		if b.text == "Belmar":
 			country = b
 	country.pressed.emit()
 	if hub.current() != belmar:
-		return fail("o país da linha abre a ficha dele")
+		return fail("o país do acontecimento abre a ficha dele")
 	ok("ir à data (e voltar ao presente), ver no mapa, escolher o lugar com um clique, Esc cancela, abrir o país")
 
 
 func _change() -> void:
 	var lat: float = hub.registry.Event(1).lat
-	_open_row("Guerra do Sal")
+	await _open_row("Guerra do Sal")
 	panel.details.edit.pressed.emit()
 	await frames(2)
 	if panel.edit_end.selected != 1 or not panel.edit_to.visible or panel.form_chips.get_child_count() != 2 or panel.edit_kind._current != "Guerra":
@@ -259,7 +271,7 @@ func _change() -> void:
 	stack.undo()
 
 	# Apagado por baixo do formulário (Ctrl+Z com ele aberto): a gravação é recusada, com aviso, e o texto continua na tela.
-	_open_row("Cometa")
+	await _open_row("Cometa")
 	panel.details.edit.pressed.emit()
 	await frames(2)
 	panel.edit_text.text = "Uma luz verde."
@@ -303,26 +315,25 @@ func _limits() -> void:
 	hub.registry.SaveEvent({"id": 0, "title": "Um título muito comprido, desses que o mestre escreve quando ainda não sabe o que vai virar notícia",
 		"kind": "", "from": clock.now + 1, "to": clock.now + 1, "text": "x".repeat(300), "countries": [long]})
 	chronicle.refresh()
-	_open_row(_titles()[0])
+	await _open_row(_titles()[0])
 	await frames(3)
-	if panel.rows.get_child_count() != ChroniclePanel.LIMIT or not panel.empty_list.visible or not panel.empty_list.text.contains("200"):
-		return fail("a lista para em %d e avisa: %d" % [ChroniclePanel.LIMIT, panel.rows.get_child_count()])
-	if panel.get_combined_minimum_size().x > SheetPanel.WIDTH:
+	if panel.table.ids().size() != ChroniclePanel.LIMIT or not panel.empty_list.visible or not panel.empty_list.text.contains(str(ChroniclePanel.LIMIT)):
+		return fail("a lista para em %d e avisa: %d" % [ChroniclePanel.LIMIT, panel.table.ids().size()])
+	if panel.get_combined_minimum_size().x > 620:
 		return fail("a lista alarga a janela: %d" % panel.get_combined_minimum_size().x)
 	if DisplayServer.get_name() != "headless":
 		await save("cronica_lista")
-	panel._scroll.scroll_vertical = 2500
 	panel.details.edit.pressed.emit()
 	_choose_end(1)
 	await frames(3)
 	if panel._scroll.scroll_vertical != 0:
 		return fail("o formulário abre do começo")
-	if panel.get_combined_minimum_size().x > SheetPanel.WIDTH:
+	if panel.get_combined_minimum_size().x > 620:
 		return fail("o formulário alarga a janela: %d" % panel.get_combined_minimum_size().x)
 	if DisplayServer.get_name() != "headless":
 		await save("cronica_formulario")
 	panel.cancel_button.pressed.emit()
 	await frames(3)
-	if panel._scroll.scroll_vertical != 2500:
-		return fail("cancelar volta para onde a lista estava: %d" % panel._scroll.scroll_vertical)
+	if not panel.list_box.visible or panel.form_box.visible:
+		return fail("cancelar volta para a tabela")
 	ok("a lista para em %d linhas e avisa; nomes e textos compridos cabem na largura da janela" % ChroniclePanel.LIMIT)

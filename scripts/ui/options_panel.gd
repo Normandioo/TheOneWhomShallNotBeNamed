@@ -166,7 +166,7 @@ func _input(e: InputEvent) -> void:
 
 func _build_header(root: VBoxContainer) -> void:
 	var banner := PanelContainer.new()
-	banner.add_theme_stylebox_override("panel", UiKit.banner_style(Color("#c98a82")))
+	banner.add_theme_stylebox_override("panel", UiKit.window_bar_style())
 	root.add_child(banner)
 	var row := HBoxContainer.new()
 	row.add_theme_constant_override("separation", 12)
@@ -174,19 +174,22 @@ func _build_header(root: VBoxContainer) -> void:
 	var title := Label.new()
 	title.text = "Opções"
 	UiKit.style_heading(title)
-	title.add_theme_color_override("font_color", UiKit.PAPER)
-	title.add_theme_font_size_override("font_size", 24)
+	title.add_theme_color_override("font_color", Color.WHITE)
+	title.add_theme_font_size_override("font_size", 20)
 	title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	row.add_child(title)
 	var note := Label.new()
 	_header_note = note
 	note.text = OPTIONS_NOTE
-	note.add_theme_font_size_override("font_size", 13)
-	note.modulate = Color(1, 1, 1, 0.75)
+	note.add_theme_font_size_override("font_size", 14)
+	note.add_theme_color_override("font_color", Color.WHITE)
 	row.add_child(note)
 	var x := Button.new()
 	x.text = "✕"
-	x.flat = true
+	x.add_theme_stylebox_override("normal", UiKit.window_button_style(false))
+	x.add_theme_stylebox_override("hover", UiKit.window_button_style(true))
+	for state in ["font_color", "font_hover_color", "font_focus_color"]:
+		x.add_theme_color_override(state, Color.WHITE)
 	x.tooltip_text = "Fechar as opções (Esc)"
 	x.pressed.connect(close)
 	row.add_child(x)
@@ -213,7 +216,7 @@ func _build_footer(root: VBoxContainer) -> void:
 	row.add_child(quit)
 	var back := Button.new()
 	back.text = "Voltar ao mapa"
-	back.add_theme_stylebox_override("normal", UiKit.active_style())
+	UiKit.primary(back)
 	back.pressed.connect(close)
 	row.add_child(back)
 
@@ -221,6 +224,7 @@ func _build_footer(root: VBoxContainer) -> void:
 # --- seções -----------------------------------------------------------------------------------------------------------
 
 func _build_tela(box: VBoxContainer) -> void:
+	_choice(box, "theme", "Aparência", "", [["Clara", "clara"], ["Noturna", "noturna"]])
 	_choice(box, "window_mode", "Modo da janela", "", [["Maximizada", "maximizada"], ["Tela cheia", "cheia"], ["Janela", "janela"]])
 	_choice(box, "ui_scale", "Tamanho da interface", "Botões e textos maiores ou menores", [["90%", 0.9], ["100%", 1.0], ["115%", 1.15], ["130%", 1.3]])
 	_choice(box, "max_fps", "Limite de quadros por segundo", "Menos quadros esquentam menos o computador", [["30", 30], ["60", 60], ["120", 120], ["Sem limite", 0]])
@@ -238,7 +242,7 @@ func _build_controles(box: VBoxContainer) -> void:
 	for pair in SHORTCUTS:
 		var key := Label.new()
 		key.text = pair[0]
-		key.add_theme_color_override("font_color", Color("#f2c46d"))
+		key.add_theme_color_override("font_color", UiKit.ACCENT)
 		grid.add_child(key)
 		var what := Label.new()
 		what.text = pair[1]
@@ -253,7 +257,7 @@ func _build_mapa(box: VBoxContainer) -> void:
 
 func _build_jogo(box: VBoxContainer) -> void:
 	_choice(box, "autosave_seconds", "Salvar automaticamente", "", [["A cada 30 segundos", 30], ["A cada 1 minuto", 60], ["A cada 5 minutos", 300]])
-	_check(box, "remember_hud", "Lembrar o alto da tela minimizado", "")
+	_check(box, "remember_hud", "Lembrar se o menu ficou aberto", "")
 	_check(box, "tooltips", "Dicas ao passar o mouse", "")
 
 
@@ -316,6 +320,7 @@ func _build_cadastros(box: VBoxContainer) -> void:
 	row.add_child(cancel)
 	confirm_button = Button.new()
 	confirm_button.text = "Apagar definitivamente"
+	UiKit.primary(confirm_button)
 	var danger := UiKit.active_style()
 	danger.bg_color = DANGER
 	confirm_button.add_theme_stylebox_override("normal", danger)
@@ -479,7 +484,7 @@ func _row(box: VBoxContainer, title: String, note: String) -> HBoxContainer:
 	if note != "":
 		var small := Label.new()
 		small.text = note
-		small.add_theme_font_size_override("font_size", 13)
+		small.add_theme_font_size_override("font_size", 14)
 		small.add_theme_color_override("font_color", UiKit.MUTED)
 		small.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 		texts.add_child(small)

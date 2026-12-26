@@ -6,6 +6,7 @@ const Calendar = preload("res://scripts/world/calendar.gd")
 const EvronGeo = preload("res://scripts/data/evron_geo.gd")
 const TerritoryEditor = preload("res://scripts/app/territory_editor.gd")
 
+signal changed  # os povoados foram relidos: alguma cidade pode ter nascido, mudado ou sumido
 signal month_processed(end: int)
 
 var hub
@@ -160,7 +161,6 @@ func setup(domain_hub, settlement_panel, settlement_layer, world_terrain, territ
 		var s := _settlement()
 		if not s.is_empty() and focus_map.is_valid():
 			focus_map.call(EvronGeo.dir(s.lat, s.lon), 1.0 + 2.5 * 150.0 / EvronGeo.RADIUS_KM))
-	panel.closed.connect(func() -> void: set_open(false))
 
 
 func set_open(open: bool) -> void:
@@ -213,6 +213,7 @@ func _layers() -> Dictionary:
 func refresh() -> void:
 	if hub == null or not hub.usable:
 		return
+	changed.emit()
 	var shown: int = clock.shown()
 	if panel.visible:
 		hub.registry.SyncCityEconomies(clock.now)  # toda cidade tem economia

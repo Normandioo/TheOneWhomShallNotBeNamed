@@ -21,7 +21,7 @@ func _init() -> void:
 	add_child(box)
 	title = Label.new()
 	UiKit.style_heading(title)
-	title.add_theme_font_size_override("font_size", 13)
+	title.add_theme_font_size_override("font_size", 14)
 	title.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	box.add_child(title)
 	rows = VBoxContainer.new()
@@ -30,7 +30,7 @@ func _init() -> void:
 	note = Label.new()
 	note.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	note.custom_minimum_size.x = WIDTH - 24
-	note.add_theme_font_size_override("font_size", 12)
+	note.add_theme_font_size_override("font_size", 14)
 	note.modulate.a = 0.7
 	box.add_child(note)
 
@@ -41,7 +41,7 @@ func show_relations(country: String, entries: Array) -> void:
 	if key == _key:
 		return
 	_key = key
-	title.text = "RELAÇÕES" if country == "" else "RELAÇÕES DE " + country.to_upper()
+	title.text = "Relações" if country == "" else "Relações de " + country
 	note.text = "Clique num país para ver as relações dele." if country == "" else "Clique noutro país para ver as dele. As relações se mudam na ficha, em Relações."
 	for child in rows.get_children():
 		rows.remove_child(child)

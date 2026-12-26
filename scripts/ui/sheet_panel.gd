@@ -1,12 +1,11 @@
 extends PanelContainer
-## A ficha de um cadastro, à esquerda da busca: identidade, resumo, etiquetas, nomes, o conteúdo do tipo (gerado das definições
-## de campo, com os campos vazios recolhidos em "Adicionar informação") e as relações. Só mostra e pede: avisa por sinal quando
-## o usuário edita; o DomainHub grava no Registry e devolve o que for preciso mostrar.
+## A ficha de um cadastro: o cabeçalho (brasão, nome e cor), o resumo com uma linha por assunto (sheet_overview) e os botões de ação.
+## O que é grande ou se edita fica em janelas à parte, uma por página (PAGES), que esta ficha monta e o Main registra como janelas soltas.
+## Só mostra e pede: avisa por sinal quando o usuário edita; o DomainHub grava no Registry e devolve o que for preciso mostrar.
 
 const UiKit = preload("res://scripts/ui/ui_kit.gd")
 const UiIcons = preload("res://scripts/ui/ui_icons.gd")
 const LayerPanel = preload("res://scripts/ui/layer_panel.gd")  # só para o separador de milhares
-const SunCrest = preload("res://scripts/ui/sun_crest.gd")
 
 signal name_changed(entity_id: int, text: String)  # correção de grafia do nome atual (não é mudança histórica)
 signal summary_changed(entity_id: int, text: String)
@@ -25,8 +24,7 @@ signal hierarchy_set(child_id: int, parent_id: int)  # ligar um município a uma
 signal duplicate_requested(copy_links: bool)
 signal delete_requested
 signal delete_confirmed
-signal closed
-signal tutorial_requested  # o botão "?" do cabeçalho: o tutorial da página aberta
+signal tutorial_requested  # o botão "?" da barra da janela: o tutorial da página aberta
 signal calendar_use_added(calendar_id: int, purpose: String)
 signal calendar_use_removed(use_id: int)
 signal place_focus_requested(place_id: int)
@@ -67,7 +65,15 @@ signal city_created(name: String, count: String)  # uma cidade nova no ponto fix
 const EntityPicker = preload("res://scripts/ui/entity_picker.gd")
 const DivisionNamePicker = preload("res://scripts/ui/division_name_picker.gd")
 const DiplomacyCard = preload("res://scripts/ui/diplomacy_card.gd")
-const WIDTH := 420
+const SheetOverview = preload("res://scripts/ui/sheet_overview.gd")
+const DataTable = preload("res://scripts/ui/data_table.gd")
+const WIDTH := 380
+## página -> [título da janela, tamanho com que abre]
+const PAGES := {
+	"Ficha": ["Dados", Vector2(420, 600)], "Governo": ["Relações", Vector2(440, 480)], "Povo": ["Culturas", Vector2(440, 480)],
+	"Território": ["Território", Vector2(440, 260)], "Subdivisões": ["Subdivisões", Vector2(720, 660)], "Lugares": ["Lugares", Vector2(440, 420)],
+	"População": ["População", Vector2(440, 520)], "Calendários": ["Calendários", Vector2(400, 300)],
+}
 const CATEGORY_COLORS := {"cultura": Color("#7fb8a8"), "etnia": Color("#e0907f"), "raca": Color("#b5c070"), "religiao": Color("#dfb868"), "idioma": Color("#8fa9e0")}
 const PRESENCE_TYPES := ["cultura_presente", "etnia_presente", "raca_presente", "religiao_presente", "idioma_falado"]
 const CATEGORIES := [["cultura", "Culturas", "cultura_presente"], ["etnia", "Etnias", "etnia_presente"], ["raca", "Raças", "raca_presente"],
@@ -86,9 +92,6 @@ const ROLES := [
 
 var _title: Label
 var _banner: PanelContainer
-var _crest: Control
-var _name_label: Label
-var _subtitle: Label
 var _division_row: HBoxContainer  # "Como se chama:" no alto da ficha de uma subdivisão
 var division_picker: Control
 var level_pickers: Array = []     # na ficha do país: como se chamam o 1º e o 2º nível
@@ -97,7 +100,10 @@ var diplomacy_info := Callable()   # (outro país ou 0) -> {types, t, name, hist
 var diplomacy_card: DiplomacyCard  # o cartão Diplomacia da ficha de um país (null nas outras)
 var open_relation := 0             # o país cuja relação com este está aberta no cartão
 var open_division := 0             # a linha aberta na lista de subdivisões
-var division_rows := {}            # id -> o botão do nome na lista
+var division_numbers := Callable() # (id, tipo) -> {area, population}: null = não se sabe; ligado pelo DomainHub
+var division_table: DataTable
+var division_kind: OptionButton    # filtro: como se chama
+var division_totals: Label
 var division_editor := {}          # os controles da linha aberta
 var back_button: Button            # "‹ Voltar a <país>", na ficha completa de uma subdivisão
 var level_toggle: Button
@@ -106,29 +112,30 @@ var _queued_division := 0
 var _focused_division := 0
 var _level_names_open := false
 var _division_filter := ""
-var _division_groups: Array = []   # [{box, name, kids: [{box, name}], expanded}] para o filtro
-var _actions: HFlowContainer     # Pintar território e a subdivisão, logo abaixo do cabeçalho (só para quem tem território)
-var _actions_wrap: Control
-var _boundary_brush: Button
+var _division_rows: Array = []     # [{id, name, label, parent, area, population, color}]
 var _scroll: ScrollContainer
-var _body: VBoxContainer
 var _page: VBoxContainer
-var _tab_bar: HBoxContainer
-var _pages := {}
-var _tab_buttons := {}
-var _tab_scroll := {}
-var _active_tab := ""
-var wanted_page := "Ficha"   # a categoria escolhida no alto: a janela continua nela ao trocar de cadastro
+var overview: SheetOverview
+var page_windows := {}       # página -> o painel que o Main registra como janela solta
+var _scrolls := {}           # página -> a rolagem dentro da janela dela
+var _builders := {}          # página -> quem monta o conteúdo dela (só as que este cadastro tem)
+var _pages := {}             # página -> o conteúdo, só das janelas abertas
+var _last_page := ""         # a última página pedida
+var _wanted_page := ""       # pedida antes de haver um cadastro: abre com ele
+var _parked: Array = []      # as janelas escondidas junto com a ficha (o pincel de fronteira): voltam com ela
+var _shield: Control
+var _name_slot: HBoxContainer
+var _color: ColorPickerButton
+var _tools := {}             # os botões do rodapé: map, paint, boundary, copy, delete
 var keep_closed := false     # o usuário fechou a janela: reler a ficha (o relógio andou) não a reabre
-var _has_actions := false
-var _has_boundary := false
 var _confirm: ConfirmationDialog
 var _sheet := {}
 var _fields := {}          # código -> {row, state, editor, type, last_state, last_value}
 var _add_menu: OptionButton
 var _types: Array = []     # tipos de vínculo que esta ficha pode criar
-var _division_open := {}     # província -> aberta na lista de divisões
-signal page_changed(page: String)  # a página (categoria) mostrada passou a ser outra
+signal page_changed(page: String)       # a janela de uma página foi pedida (abriu ou vem para a frente)
+signal page_tutorial_requested(page: String)  # o "?" da janela de uma página
+signal window_requested(target: String)  # as tabelas do mundo filtradas neste país: SheetOverview.CITIES ou CHRONICLE
 var _category_open := {}     # categoria vazia -> expandida (para ligar a primeira)
 var lookup: Callable        # (texto, tipo) -> [{id, kind, name}]: a busca dos seletores de cadastro (quem liga é o DomainHub)
 var _link_type: OptionButton
@@ -139,7 +146,8 @@ var _geo := {}             # lugares e datas para as seções de mapa e populaç
 var _fixed_label: Label
 var _pin_forms: Array = []  # os formulários que criam no ponto fixado: com um deles à vista, o globo marca o ponto
 var _create_place_btn: Button
-var _geo_message: Label
+var _geo_message: Label      # o aviso da janela População
+var _place_message: Label    # o da janela Lugares
 var _territory_msg: Label
 var _place_pickers: Array = []  # os menus de lugar da ficha (a busca de um atualiza todos)
 var composition_form: VBoxContainer = null  # o formulário "＋ Distribuição da população" (os testes o preenchem)
@@ -150,84 +158,167 @@ var _date_labels := {}     # id do uso -> Label com a data local
 func _init() -> void:
 	visible = false
 	add_theme_stylebox_override("panel", UiKit.dock_style(SIDE_RIGHT, 0, 0))
-	custom_minimum_size = Vector2(WIDTH, 0)  # a janela da esquerda: o Main a põe abaixo do alto da tela
+	custom_minimum_size = Vector2(WIDTH, 0)
 	clip_contents = true
 	var root := VBoxContainer.new()
 	add_child(root)
 	_banner = PanelContainer.new()
-	_banner.add_theme_stylebox_override("panel", UiKit.banner_style(Color("#6e86d8")))
 	root.add_child(_banner)
 	var banner_row := HBoxContainer.new()
 	banner_row.add_theme_constant_override("separation", 12)
 	_banner.add_child(banner_row)
-	_crest = SunCrest.new()
-	_crest.visible = false  # o emblema do selecionado fica no alto da tela
-	banner_row.add_child(_crest)
+	_shield = Control.new()
+	_shield.custom_minimum_size = Vector2(38, 46)
+	_shield.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	_shield.draw.connect(_draw_shield)
+	banner_row.add_child(_shield)
 	var banner_text := VBoxContainer.new()
 	banner_text.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	banner_text.add_theme_constant_override("separation", 2)
 	banner_row.add_child(banner_text)
-	var head := HBoxContainer.new()
-	banner_text.add_child(head)
+	var name_row := HBoxContainer.new()
+	banner_text.add_child(name_row)
+	_name_slot = HBoxContainer.new()
+	_name_slot.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	name_row.add_child(_name_slot)
+	_color = ColorPickerButton.new()
+	_color.edit_alpha = false
+	_color.custom_minimum_size = Vector2(38, 30)
+	_color.tooltip_text = "Cor no mapa"
+	_color.color_changed.connect(func(c: Color) -> void:
+		_shield.queue_redraw()
+		entity_color_changed.emit(current_id(), _rgb_of(c), false))
+	_color.popup_closed.connect(func() -> void: entity_color_changed.emit(current_id(), _rgb_of(_color.color), true))
+	name_row.add_child(_color)
 	_title = Label.new()
 	_title.clip_text = true  # o painel tem largura fixa: o título recorta em vez de alargá-lo
-	UiKit.style_heading(_title)
-	_title.add_theme_font_size_override("font_size", 20)
-	_title.add_theme_color_override("font_color", Color("#f4ebd3"))
-	_title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	head.add_child(_title)
-	_name_label = Label.new()
-	_name_label.add_theme_font_size_override("font_size", 24)
-	UiKit.style_heading(_name_label)
-	_name_label.add_theme_color_override("font_color", Color("#f4ebd3"))
-	_name_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	_name_label.visible = false  # o nome vai no subtítulo (e no emblema, no alto da tela): o cabeçalho fica baixo
-	banner_text.add_child(_name_label)
-	_subtitle = Label.new()
-	_subtitle.add_theme_color_override("font_color", Color("#e6d3c8"))
-	_subtitle.clip_text = true
-	banner_text.add_child(_subtitle)
+	_title.add_theme_color_override("font_color", UiKit.MUTED)
+	banner_text.add_child(_title)
 	_division_row = HBoxContainer.new()
 	_division_row.hide()
 	banner_text.add_child(_division_row)
-	_boundary_brush = Button.new()
-	_boundary_brush.text = "Pincel de fronteira"
-	_boundary_brush.visible = false
-	_boundary_brush.pressed.connect(func() -> void: territory_boundary_requested.emit())
-	_boundary_brush.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
-	banner_text.add_child(_boundary_brush)  # sob o nome: na linha do título faltava espaço nos 420 px
-	var help := Button.new()
-	help.text = "?"
-	help.custom_minimum_size.x = 30
-	help.tooltip_text = "Ver o que cada botão desta página faz"
-	help.pressed.connect(func() -> void: tutorial_requested.emit())
-	head.add_child(help)
-	var close := Button.new()
-	close.text = "✕"
-	close.flat = true
-	close.tooltip_text = "Fechar a janela (o selecionado continua)"
-	close.pressed.connect(func() -> void:
-		dismiss()
-		closed.emit())
-	head.add_child(close)
-	_actions = HFlowContainer.new()  # quebra a linha: país tem três botões (pintar, ＋ Província, ＋ Município) e não cabem nos 420 px lado a lado
-	_actions.add_theme_constant_override("h_separation", 6)
-	_actions.add_theme_constant_override("v_separation", 6)
-	_actions_wrap = _margin(_actions, 14, 12, 4)
-	_actions_wrap.hide()
-	root.add_child(_actions_wrap)
-	_tab_bar = HBoxContainer.new()  # escondida: quem troca de página são os botões de categoria do alto
-	var tabs := _margin(_tab_bar, 6, 8, 0)
-	tabs.visible = false
-	root.add_child(tabs)
-	root.add_child(HSeparator.new())
 	_scroll = ScrollContainer.new()
 	_scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
-	root.add_child(_margin(_scroll, 14, 0, 12, true))
+	root.add_child(_margin(_scroll, 10, 0, 0, true))
+	overview = SheetOverview.new()
+	overview.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	overview.opened.connect(func(target: String) -> void:
+		if PAGES.has(target):
+			show_page(target)
+		else:
+			window_requested.emit(target))
+	overview.entity_opened.connect(func(id: int) -> void: open_entity.emit(id))
+	overview.minimum_size_changed.connect(func() -> void: minimum_size_changed.emit())  # a rolagem esconde a altura nova: a janela precisa saber
+	_scroll.add_child(overview)
+	var tools := HBoxContainer.new()
+	tools.add_theme_constant_override("separation", 6)
+	root.add_child(_margin(tools, 10, 2, 12))
+	_tool(tools, "map", "place", "Ver no mapa", _view)
+	_tool(tools, "paint", "territory", "Pintar território", func() -> void: territory_paint_requested.emit())
+	_tool(tools, "boundary", "border", "Pincel de fronteira", func() -> void: territory_boundary_requested.emit())
+	_tool(tools, "copy", "copy", "Duplicar este cadastro (com vínculos: janela Dados)", func() -> void: duplicate_requested.emit(false))
+	_tool(tools, "delete", "trash", "Excluir este cadastro…", func() -> void: delete_requested.emit())
 	_confirm = ConfirmationDialog.new()
 	_confirm.title = "Excluir cadastro"
+	_confirm.ok_button_text = "Excluir"
+	_confirm.cancel_button_text = "Cancelar"
 	_confirm.confirmed.connect(func() -> void: delete_confirmed.emit())
 	add_child(_confirm)
+	for label in PAGES:
+		_make_window(label)
+	_make_division_table()
+	visibility_changed.connect(_on_visibility)
+
+
+## O painel de uma página: o Main o registra como janela solta. O conteúdo é posto por show_sheet.
+func _make_window(label: String) -> void:
+	var panel := PanelContainer.new()
+	panel.visible = false
+	panel.add_theme_stylebox_override("panel", UiKit.dock_style(SIDE_RIGHT, 12, 6))
+	panel.custom_minimum_size.x = minf(PAGES[label][1].x, 420.0)
+	panel.add_user_signal("tutorial_requested")
+	panel.connect("tutorial_requested", func() -> void: page_tutorial_requested.emit(label))
+	var scroll := ScrollContainer.new()
+	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	panel.add_child(scroll)
+	page_windows[label] = panel
+	_scrolls[label] = scroll
+	panel.visibility_changed.connect(func() -> void:
+		if not panel.visible:
+			_drop_page(label)
+		elif has_page(label) and not _pages.has(label):
+			_build_page(label))
+	if label == "Subdivisões":
+		panel.visibility_changed.connect(func() -> void:
+			if not panel.visible and visible and _builders.has(label):  # o usuário fechou a lista: a divisão deixa de estar em destaque
+				open_division = 0
+			_sync_focus())
+
+
+func _make_division_table() -> void:
+	var number := func(v) -> String: return "—" if v == null else LayerPanel._thousands(roundi(v))
+	division_table = DataTable.new([
+		{"key": "name", "title": "Nome", "text": func(r): return r.name},
+		{"key": "label", "title": "Tipo", "width": 100, "text": func(r): return r.label},
+		{"key": "parent", "title": "Dentro de", "width": 110, "text": func(r): return r.parent},
+		{"key": "area", "title": "Área (km²)", "width": 100, "number": true, "text": func(r): return number.call(r.area)},
+		{"key": "population", "title": "População", "width": 100, "number": true, "text": func(r): return number.call(r.population)},
+	], [{"key": "map", "icon": "place", "tip": "Ver no mapa"}, {"key": "paint", "icon": "territory", "tip": "Pintar a área"},
+		{"key": "delete", "icon": "trash", "tip": "Excluir divisão…"}], "name")
+	division_table.custom_minimum_size.y = 190
+	division_table.row_selected.connect(func(id: int) -> void:
+		if id != open_division:
+			toggle_division(id))
+	division_table.row_action.connect(func(id: int, key: String) -> void:
+		if key == "map":
+			division_view_requested.emit(id)
+		elif key == "paint":
+			division_paint_requested.emit(id, "pincel")
+		else:
+			division_delete_requested.emit(id))
+
+
+func _notification(what: int) -> void:
+	if what == NOTIFICATION_PREDELETE:  # entre duas fichas a tabela está fora da árvore
+		if is_instance_valid(division_table) and division_table.get_parent() == null:
+			division_table.free()
+
+
+func _tool(row: HBoxContainer, key: String, icon: String, tip: String, on_press: Callable) -> void:
+	var b := Button.new()
+	b.icon = UiIcons.get_icon(icon, 18)
+	b.icon_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	b.custom_minimum_size = Vector2(38, 32)
+	b.tooltip_text = tip
+	b.accessibility_name = tip
+	b.pressed.connect(on_press)
+	row.add_child(b)
+	_tools[key] = b
+
+
+## O mapa vai ao território; sem ele, ao primeiro lugar (a capital, se houver).
+func _view() -> void:
+	if float(_geo.get("territory", {}).get("area_km2", 0.0)) > 0.0:
+		division_view_requested.emit(current_id())
+		return
+	var places: Array = _sheet.presences
+	var capitals := places.filter(func(p): return p.role == "capital")
+	if not places.is_empty():
+		place_focus_requested.emit(int((capitals if not capitals.is_empty() else places)[0].place_id))
+
+
+func _draw_shield() -> void:
+	var s := _shield.size
+	var shape := PackedVector2Array([Vector2(1, 1), Vector2(s.x - 1, 1), Vector2(s.x - 1, s.y * 0.55), Vector2(s.x * 0.82, s.y * 0.8),
+		Vector2(s.x * 0.5, s.y - 1), Vector2(s.x * 0.18, s.y * 0.8), Vector2(1, s.y * 0.55)])
+	_shield.draw_colored_polygon(shape, _color.color)
+	_shield.draw_polyline(shape + PackedVector2Array([shape[0]]), UiKit.INK, 1.5, true)
+
+
+## A altura que mostra o resumo inteiro, sem rolagem: a janela da ficha cresce e encolhe com as linhas abertas.
+func fit_height() -> float:
+	return get_combined_minimum_size().y - _scroll.get_combined_minimum_size().y + overview.get_combined_minimum_size().y
 
 
 ## O conteúdo recuado nas laterais (o painel é acoplado e o cabeçalho vai de ponta a ponta).
@@ -240,6 +331,13 @@ func _margin(child: Control, side: int, top: int, bottom: int, fill := false) ->
 	m.size_flags_vertical = Control.SIZE_EXPAND_FILL if fill else Control.SIZE_SHRINK_BEGIN
 	m.add_child(child)
 	return m
+
+
+## Os avisos do que falta neste cadastro (o hud_controller os escreve), entre o cabeçalho e o resumo.
+func add_notices(box: Control) -> void:
+	var wrap := _margin(box, 14, 8, 0)
+	wrap.hide()
+	_banner.add_sibling(wrap)
 
 
 func current_id() -> int:
@@ -256,76 +354,112 @@ func show_sheet(sheet: Dictionary, link_types: Array, calendars := {}, geo := {}
 		_division_filter = ""
 	if int(sheet.id) != current_id():
 		open_relation = 0
-	var keep := wanted_page
-	if int(sheet.id) == current_id() and _active_tab != "":
-		keep = _active_tab
-		_tab_scroll[keep] = _scroll.scroll_vertical
-	else:
-		_tab_scroll.clear()
+	var same := int(sheet.id) == current_id()
 	_sheet = sheet
 	var covered: bool = String(sheet.kind) in ["pais", "provincia", "municipio"]  # nestes, a presença de povo e cultura vai na seção Povo e cultura
 	_types = link_types.filter(func(t: Dictionary) -> bool: return not String(t.code) in ["provincia_de", "municipio_de"] and not (covered and String(t.code) in PRESENCE_TYPES))  # estes vão nas seções Hierarquia e Povo e cultura
 	_calendars = calendars
 	_geo = geo
-	visible = not keep_closed
-	_has_boundary = geo.get("territory", {}).get("ok", false)
 	_show_banner(sheet, geo.get("territory", {}))
-	if _body != null:
-		_scroll.remove_child(_body)
-		_body.queue_free()
-	for button in _tab_bar.get_children():
-		_tab_bar.remove_child(button)
-		button.queue_free()
-	_tab_buttons.clear()
-	_pages.clear()
-	_active_tab = ""
-	_fields.clear()
-	_body = VBoxContainer.new()
-	_body.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	_scroll.add_child(_body)
-	_add_tab("Ficha")
-	_build_identity()
-	_build_names()
-	_build_content()
-	_build_footer()
-	_add_tab("Governo")  # nos cadastros sem território político, esta página é a das relações
+	overview.show_sheet(sheet, geo, calendars)
+	_builders = {
+		"Ficha": func() -> void:
+			_build_identity()
+			_build_names()
+			_build_content()
+			_build_footer(),
+		"Governo": func() -> void:  # nos cadastros sem território político, esta página é a das relações
+			if covered:
+				_build_hierarchy()
+			_build_diplomacy()
+			_build_links(),
+	}
 	if covered:
-		_build_hierarchy()
-	_build_diplomacy()
-	_build_links()
-	if covered:
-		_add_tab("Povo")
-		_build_composition()
-	if not _geo.is_empty():
-		_add_tab("Território")
-	_build_territory()
-	division_rows.clear()
-	division_editor = {}
-	level_pickers.clear()
+		_builders["Povo"] = _build_composition
+	if _geo.has("territory"):
+		_builders["Território"] = _build_territory
 	if covered and not _geo.is_empty() and CHILD_OF.has(String(_sheet.kind)):
-		_build_divisions(int(_sheet.id), String(_sheet.kind))
-	_build_places()
+		_builders["Subdivisões"] = _build_divisions.bind(int(_sheet.id), String(_sheet.kind))
 	if not _geo.is_empty():
-		_add_tab("População")
-	_build_population()
+		_builders["Lugares"] = _build_places
+		_builders["População"] = _build_population
 	if not _calendars.is_empty():
-		_add_tab("Calendários")
-	_build_calendars()
-	_select_tab(keep if _pages.has(keep) else "Ficha")
+		_builders["Calendários"] = _build_calendars
+	for label in PAGES:
+		var at: int = _scrolls[label].scroll_vertical if same else 0
+		_drop_page(label)
+		if not _builders.has(label):
+			page_windows[label].hide()
+		elif page_windows[label].visible:
+			_build_page(label)
+			_scrolls[label].set_deferred("scroll_vertical", at)
+	visible = not keep_closed
+	if _wanted_page != "":
+		show_page(_wanted_page)
 	_sync_focus()
 
 
-## O cabeçalho: o brasão e o fundo na cor do cadastro (a do território, se tiver), o nome e "tipo · área".
+## O conteúdo de uma janela é montado quando ela abre e refeito a cada leitura enquanto está aberta: montar as oito a cada leitura pesava.
+func _build_page(label: String) -> void:
+	_page = VBoxContainer.new()
+	_page.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_page.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	_scrolls[label].add_child(_page)
+	_pages[label] = _page
+	_builders[label].call()
+
+
+func _drop_page(label: String) -> void:
+	if not _pages.has(label):
+		return
+	if label == "Subdivisões":
+		division_table.get_parent().remove_child(division_table)  # a mesma tabela segue na página nova: guarda a ordem e a rolagem
+	var page: Control = _pages[label]
+	_pages.erase(label)  # antes de tirá-la da tela: um campo que perde o foco grava, e gravar pode voltar aqui
+	_scrolls[label].remove_child(page)
+	page.queue_free()
+	match label:  # o que apontava para dentro dela
+		"Ficha":
+			_fields.clear()
+		"Governo":
+			diplomacy_card = null
+			_link_candidates = null
+		"Território":
+			_territory_msg = null
+		"Subdivisões":
+			division_editor = {}
+			level_pickers.clear()
+		"Lugares":
+			_place_message = null
+			_fixed_label = null
+			_create_place_btn = null
+		"População":
+			_geo_message = null
+			composition_form = null
+		"Calendários":
+			_universal_label = null
+			_date_labels.clear()
+	_pin_forms = _pin_forms.filter(func(f): return is_instance_valid(f) and not f.is_queued_for_deletion() and f.is_inside_tree())
+	_place_pickers = _place_pickers.filter(func(o): return is_instance_valid(o) and o.is_inside_tree())
+
+
+## O cabeçalho: o brasão e a cor (a do território, se tiver), o nome e "tipo · área".
 func _show_banner(sheet: Dictionary, territory: Dictionary) -> void:
-	var rgb := Color("#6e86d8")
-	if territory.has("color"):
-		var c := int(territory.color)
-		rgb = Color8((c >> 16) & 255, (c >> 8) & 255, c & 255)
-	_crest.color = rgb
-	_banner.add_theme_stylebox_override("panel", UiKit.banner_style(rgb))
-	_name_label.text = String(sheet.name)
+	_color.visible = territory.has("color")
+	_color.color = _rgb(int(territory.color)) if territory.has("color") else Color("#6e86d8")
+	_shield.queue_redraw()
+	var style := UiKit.banner_style(_color.color)
+	style.bg_color = UiKit.PANEL
+	_banner.add_theme_stylebox_override("panel", style)
+	for child in _name_slot.get_children():
+		_name_slot.remove_child(child)
+		child.queue_free()
+	_name_slot.add_child(_name_edit())
 	var area := float(territory.get("area_km2", 0.0))
-	_subtitle.text = String(sheet.name) + ("  ·  ≈ %s km²" % LayerPanel._thousands(roundi(area)) if area > 0.0 else "")
+	_title.text = UiKit.entry_label(String(sheet.kind), String(sheet.get("label", ""))) + ("  ·  ≈ %s km²" % LayerPanel._thousands(roundi(area)) if area > 0.0 else "")
+	_tools.map.disabled = area <= 0.0 and sheet.presences.is_empty()
+	_tools.paint.disabled = not territory.get("ok", false)
+	_tools.boundary.disabled = _tools.paint.disabled
 	for child in _division_row.get_children():
 		_division_row.remove_child(child)
 		child.queue_free()
@@ -337,7 +471,6 @@ func _show_banner(sheet: Dictionary, territory: Dictionary) -> void:
 	if label != "":
 		var caption := Label.new()
 		caption.text = "Como se chama:"
-		caption.add_theme_color_override("font_color", Color("#e6d3c8"))
 		_division_row.add_child(caption)
 		var me := int(sheet.id)
 		division_picker = DivisionNamePicker.new(label, _geo.get("suggestions", []), "Como se chama esta divisão")
@@ -356,66 +489,53 @@ func _show_banner(sheet: Dictionary, territory: Dictionary) -> void:
 			caption.hide()  # com o botão de voltar, o menu fala por si na linha estreita
 
 
-const TAB_NAME := {"Governo": "Relações", "Povo": "Culturas"}
-
-
-func _add_tab(label: String) -> void:
-	var button := Button.new()
-	button.text = TAB_NAME.get(label, label)
-	button.toggle_mode = true
-	button.clip_text = true  # cinco abas cabem nos 420 px do painel
-	button.add_theme_font_size_override("font_size", 11)
-	button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	button.pressed.connect(func() -> void:
-		wanted_page = label
-		_select_tab(label))
-	_tab_bar.add_child(button)
-	_tab_buttons[label] = button
-	_page = VBoxContainer.new()
-	_body.add_child(_page)
-	_pages[label] = _page
-
-
-func _select_tab(label: String) -> void:
-	if label == _active_tab:
-		_tab_buttons[label].set_pressed_no_signal(true)
-		return
-	if not _active_tab.is_empty():
-		_tab_scroll[_active_tab] = _scroll.scroll_vertical
-	_active_tab = label
-	for key in _pages:
-		_pages[key].visible = key == label
-		_tab_buttons[key].set_pressed_no_signal(key == label)
-	_title.text = "%s · %s" % [page_title(label), UiKit.entry_label(String(_sheet.get("kind", "")), String(_sheet.get("label", "")))]
-	_actions_wrap.visible = _has_actions and label in ["Governo", "Território"]
-	_boundary_brush.visible = _has_boundary and label == "Território"
-	_scroll.set_deferred("scroll_vertical", _tab_scroll.get(label, 0))
-	page_changed.emit(label)
-	_sync_focus()
-
-
-## O nome da página como a janela o mostra (as chaves internas continuam as de antes).
-func page_title(label: String) -> String:
-	return TAB_NAME.get(label, label)
-
-
+## A página da última janela pedida, se ela continua aberta.
 func active_page() -> String:
-	return _active_tab
+	return _last_page if is_page_open(_last_page) else ""
+
+
+func is_page_open(label: String) -> bool:
+	return page_windows.has(label) and page_windows[label].visible
 
 
 func has_page(label: String) -> bool:
-	return _pages.has(label)
+	return _builders.has(label)
 
 
-## Abre a janela na página pedida (ela continua nessa categoria ao trocar de cadastro).
+## Abre a janela de uma página. Sem cadastro, ela abre com o próximo.
 func show_page(label: String) -> void:
-	wanted_page = label
 	keep_closed = false
 	if _sheet.is_empty():
+		_wanted_page = label
 		return
+	_wanted_page = ""
 	visible = true
-	if _pages.has(label):
-		_select_tab(label)
+	if has_page(label):
+		_last_page = label
+		page_windows[label].show()
+		page_changed.emit(label)
+		_sync_focus()
+
+
+func set_page_open(open: bool, label: String) -> void:
+	if open:
+		show_page(label)
+	else:
+		page_windows[label].hide()
+
+
+## As janelas das páginas somem e voltam com a ficha.
+func _on_visibility() -> void:
+	if visible:
+		for label in _parked:
+			if has_page(label):
+				page_windows[label].show()
+		_parked = []
+		return
+	for label in PAGES:
+		if page_windows[label].visible:
+			_parked.append(label)
+			page_windows[label].hide()
 
 
 ## Fecha a janela sem tirar a seleção: ela só volta quando pedida.
@@ -427,6 +547,7 @@ func dismiss() -> void:
 
 ## Atualiza só as datas (universal e locais) quando o relógio anda, sem refazer a ficha. texts: id do uso -> texto.
 func show_calendar_dates(universal: String, texts: Dictionary) -> void:
+	overview.show_calendar_dates(texts)
 	if _universal_label != null:
 		_universal_label.text = "Data universal: " + universal
 	for use_id in texts:
@@ -453,14 +574,15 @@ func show_territory_message(text: String) -> void:
 
 
 func show_geo_message(text: String) -> void:
-	if _geo_message != null:
-		_geo_message.text = text
+	for label in [_geo_message, _place_message]:  # quem pediu pode ser a janela População ou a Lugares
+		if label != null:
+			label.text = text
 
 
 ## O usuário está digitando na ficha ou com um menu aberto? Quem refaz a ficha (o hub) espera, para não tirar o foco nem fechar o menu.
 func is_editing() -> bool:
 	var f := get_viewport().gui_get_focus_owner() if is_inside_tree() else null
-	if f == null or not is_ancestor_of(f):
+	if f == null or not ([self] + page_windows.values()).any(func(panel): return panel.is_ancestor_of(f)):
 		return false
 	if f is OptionButton or f is MenuButton:
 		return f.get_popup().visible  # refazer a ficha destruiria o menu aberto
@@ -469,6 +591,8 @@ func is_editing() -> bool:
 
 func hide_sheet() -> void:
 	visible = false
+	_parked = []
+	_wanted_page = ""
 	keep_closed = false
 	_sheet = {}
 	open_division = 0
@@ -482,7 +606,7 @@ func queue_division(id: int) -> void:
 
 ## O mapa só destaca a divisão enquanto a linha dela está à vista.
 func _sync_focus() -> void:
-	var now := open_division if visible and _active_tab == "Território" else 0
+	var now := open_division if is_page_open("Subdivisões") else 0
 	if now != _focused_division:
 		_focused_division = now
 		division_focused.emit(now)
@@ -522,22 +646,8 @@ func confirm_delete(name: String, links: int) -> void:
 
 func _build_identity() -> void:
 	var id_box := _card("Identidade")
-	var name_edit := LineEdit.new()
-	var eid := int(_sheet.id)  # a entidade desta ficha: capturado agora, porque o foco pode sair quando outra ficha já abriu
-	name_edit.text = _sheet.name
-	name_edit.add_theme_font_size_override("font_size", 20)
-	name_edit.tooltip_text = "Corrige a grafia do nome. Uma mudança de nome no mundo (com data) é outro registro."
-	var last: Array = [name_edit.text]
-	var commit := func() -> void:
-		var t := name_edit.text.strip_edges()
-		if t == "":
-			name_edit.text = last[0]  # o nome nunca fica vazio
-		elif t != last[0]:
-			last[0] = t
-			name_changed.emit(eid, t)
-	name_edit.text_submitted.connect(func(_t: String) -> void: commit.call())
-	name_edit.focus_exited.connect(commit)
-	id_box.add_child(name_edit)
+	var eid := int(_sheet.id)
+	id_box.add_child(_name_edit())
 
 	var summary_label := Label.new()
 	summary_label.text = "Resumo"
@@ -573,6 +683,27 @@ func _build_identity() -> void:
 	tags.add_child(new_tag)
 
 
+## O campo do nome (no cabeçalho e na janela Dados).
+func _name_edit() -> LineEdit:
+	var name_edit := LineEdit.new()
+	var eid := int(_sheet.id)  # a entidade desta ficha: capturado agora, porque o foco pode sair quando outra ficha já abriu
+	name_edit.text = _sheet.name
+	name_edit.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	name_edit.add_theme_font_size_override("font_size", 18)
+	name_edit.tooltip_text = "Corrige a grafia do nome. Uma mudança de nome no mundo (com data) é outro registro."
+	var last: Array = [name_edit.text]
+	var commit := func() -> void:
+		var t := name_edit.text.strip_edges()
+		if t == "":
+			name_edit.text = last[0]  # o nome nunca fica vazio
+		elif t != last[0]:
+			last[0] = t
+			name_changed.emit(eid, t)
+	name_edit.text_submitted.connect(func(_t: String) -> void: commit.call())
+	name_edit.focus_exited.connect(commit)
+	return name_edit
+
+
 func _build_names() -> void:
 	var box := _section("Nomes")
 	for n in _sheet.names:
@@ -591,6 +722,7 @@ func _build_names() -> void:
 	var role := OptionButton.new()
 	for r in ROLES:
 		role.add_item(r[1])
+	role.fit_to_longest_item = false  # sobra largura para o nome novo
 	row.add_child(role)
 	var edit := LineEdit.new()
 	edit.placeholder_text = "novo nome"
@@ -633,7 +765,7 @@ func _build_content() -> void:
 
 
 func _make_field(f: Dictionary) -> Dictionary:
-	var eid := int(_sheet.id)  # ver _build_identity
+	var eid := int(_sheet.id)  # ver _name_edit
 	var row := VBoxContainer.new()
 	var head := HBoxContainer.new()
 	row.add_child(head)
@@ -682,7 +814,7 @@ func _make_field(f: Dictionary) -> Dictionary:
 				shown.text = "⚠ a regra \"%s\" não calculou: %s" % [c.rule, c.note]
 			_:
 				shown.text = "= %s pela regra \"%s\" na data mostrada" % [number, c.rule]
-		shown.modulate = Color(0.55, 0.85, 1.0)
+		shown.add_theme_color_override("font_color", UiKit.PAST_INK)
 		row.add_child(shown)
 	var entry := {"row": row, "state": state, "editor": editor, "type": f.type, "last_state": f.state, "last_value": f.value}
 	_fields[f.code] = entry
@@ -756,7 +888,7 @@ func _build_hierarchy() -> void:
 			if i > 0:
 				var arrow := Label.new()
 				arrow.text = "›"
-				arrow.modulate = Color(1, 1, 1, 0.6)
+				arrow.modulate = Color(1, 1, 1, 0.75)
 				trail.add_child(arrow)
 			var p: Array = parts[i]
 			var b := Button.new()
@@ -773,70 +905,65 @@ func _build_hierarchy() -> void:
 		if kind == "municipio":
 			var in_province := not parent.is_empty() and String(parent.kind) == "provincia"
 			_parent_line(box, "Dentro de", "provincia", me, parent if in_province else {}, in_province)
-	# As divisões (o que está dentro deste cadastro) ficam na aba Mapa: ver show_sheet.
+	# As divisões (o que está dentro deste cadastro) ficam na janela Subdivisões: ver show_sheet.
 
 
-## As subdivisões deste cadastro, na página Território. Cada linha abre ali mesmo para editar, sem sair do país: uma de cada vez. As do 2º
-## nível aparecem quando a de cima está aberta (ou uma delas). Na ficha do país, a linha dos nomes diz como os dois níveis se chamam nele.
+## A janela Subdivisões: a tabela, a busca e o filtro por tipo e, embaixo, o editor da linha escolhida (_division_edit): dá para mudar uma
+## por uma sem sair do país. Na ficha do país, a linha dos nomes diz como os dois níveis se chamam nele.
 func _build_divisions(me: int, kind: String) -> void:
-	var box := _card("Subdivisões")
-	_division_groups.clear()
 	level_toggle = null
 	var tree: Array = _geo.get("division", [])
 	var have: Array = [me]
-	var total := 0
+	_division_rows = []
+	var chosen := {}
 	for d in tree:
-		have.append(int(d.id))
-		for c in d.children:
-			have.append(int(c.id))
-		total += 1 + d.children.size()
-	var head := HBoxContainer.new()
-	box.add_child(head)
-	var count := Label.new()
-	count.text = "Nenhuma ainda." if total == 0 else "%d no total" % total
-	count.modulate = Color(1, 1, 1, 0.65)
-	count.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	head.add_child(count)
-	var names: Array = _geo.get("level_names", [])
-	if kind == "pais" and names.size() == 2:
-		level_toggle = Button.new()
-		level_toggle.flat = true
-		level_toggle.text = "1º %s · 2º %s %s" % [names[0], names[1], "▾" if _level_names_open else "▸"]
-		level_toggle.tooltip_text = "Como as subdivisões se chamam neste país"
-		level_toggle.add_theme_font_size_override("font_size", 12)
-		level_toggle.pressed.connect(func() -> void:
-			_level_names_open = not _level_names_open
-			_rebuild())
-		head.add_child(level_toggle)
-		if _level_names_open:
-			_build_level_names(box, me)
-	if not tree.is_empty():
-		division_search = LineEdit.new()
-		division_search.placeholder_text = "filtrar pelo nome"
-		division_search.text = _division_filter
-		division_search.clear_button_enabled = true
-		division_search.text_changed.connect(func(t: String) -> void:
-			_division_filter = t
-			_filter_divisions())
-		box.add_child(division_search)
-	for d in tree:
-		var group := VBoxContainer.new()
-		box.add_child(group)
-		var kids: Array = d.children
-		var expanded: bool = open_division == int(d.id) or kids.any(func(c): return int(c.id) == open_division)
-		var entry := {"box": group, "name": String(d.name), "kids": [], "expanded": expanded}
-		_division_line(group, d, 0, ("▾" if expanded else "▸") if not kids.is_empty() else "")
-		for c in kids:
-			var row := _division_line(group, c, 24, "")
-			entry.kids.append({"box": row, "name": String(c.name)})
-		_division_groups.append(entry)
-	_filter_divisions()
-	var actions := HBoxContainer.new()
-	actions.add_theme_constant_override("separation", 8)
-	box.add_child(actions)
+		for item in [d] + d.children:
+			have.append(int(item.id))
+			_division_rows.append({"id": int(item.id), "kind": String(item.kind), "name": String(item.name), "label": String(item.label), "area": null, "population": null,
+				"parent": String(d.name) if item != d else "", "color": _rgb(int(item.get("color", 0)))})
+			if int(item.id) == open_division:
+				chosen = item
+	_page.add_child(division_table)
+	var row := HBoxContainer.new()
+	_page.add_child(row)
+	division_search = LineEdit.new()
+	division_search.placeholder_text = "Buscar"
+	division_search.accessibility_name = "Buscar nas subdivisões"
+	division_search.text = _division_filter
+	division_search.clear_button_enabled = true
+	division_search.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	division_search.text_changed.connect(func(t: String) -> void:
+		_division_filter = t
+		_show_divisions())
+	row.add_child(division_search)
+	var last_kind := division_kind.get_item_text(division_kind.selected) if is_instance_valid(division_kind) and division_kind.selected > 0 else ""
+	division_kind = OptionButton.new()
+	division_kind.accessibility_name = "Filtrar por tipo"
+	division_kind.add_item("Todos os tipos")
+	var labels := {}
+	for r in _division_rows:
+		labels[r.label] = true
+	for text in labels:
+		division_kind.add_item(text)
+		if text == last_kind:
+			division_kind.select(division_kind.item_count - 1)
+	division_kind.item_selected.connect(func(_i: int) -> void: _show_divisions())
+	row.add_child(division_kind)
+	division_totals = _note("")
+	_page.add_child(division_totals)
+	if division_numbers.is_valid():
+		for r in _division_rows:
+			r.merge(division_numbers.call(r.id, r.kind), true)
+	_show_divisions()
+	division_table.select_id(open_division)
+
+	if not chosen.is_empty():
+		_division_edit(_card(String(chosen.name)), chosen)
+	var actions := HFlowContainer.new()
+	actions.add_theme_constant_override("h_separation", 8)
+	_page.add_child(actions)
 	var paint := Button.new()
 	paint.text = "＋ Pintar divisão"
-	paint.add_theme_stylebox_override("normal", UiKit.active_style())
 	paint.tooltip_text = "Pinta a área de uma subdivisão nova aqui dentro: o cartão pergunta o nome e como ela se chama."
 	paint.pressed.connect(func() -> void: paint_kind_requested.emit("provincia" if kind == "pais" else "municipio", me))
 	actions.add_child(paint)
@@ -846,78 +973,48 @@ func _build_divisions(me: int, kind: String) -> void:
 	var picker := EntityPicker.new("digite o nome", "" if kind == "pais" else "municipio", _division_lookup(kind), have)
 	picker.visible = false
 	picker.picked.connect(func(id: int) -> void: hierarchy_set.emit(id, me))
-	box.add_child(picker)
+	_page.add_child(picker)
 	link.pressed.connect(func() -> void: picker.visible = not picker.visible)
+	var names: Array = _geo.get("level_names", [])
+	if kind == "pais" and names.size() == 2:
+		level_toggle = Button.new()
+		level_toggle.flat = true
+		level_toggle.text = "1º %s · 2º %s %s" % [names[0], names[1], "▾" if _level_names_open else "▸"]
+		level_toggle.tooltip_text = "Como as subdivisões se chamam neste país"
+		level_toggle.pressed.connect(func() -> void:
+			_level_names_open = not _level_names_open
+			_rebuild())
+		actions.add_child(level_toggle)
+		if _level_names_open:
+			_build_level_names(_card("Como se chamam"), me)
 
 
-## Com texto no filtro, ficam as linhas cujo nome o contém (e a de cima delas).
-func _filter_divisions() -> void:
-	var text := _division_filter.strip_edges().to_lower()
-	for group in _division_groups:
-		var any_kid := false
-		for kid in group.kids:
-			var matches: bool = text != "" and String(kid.name).to_lower().contains(text)
-			kid.box.visible = group.expanded if text == "" else matches
-			any_kid = any_kid or matches
-		group.box.visible = text == "" or any_kid or String(group.name).to_lower().contains(text)
+## O nome novo na tabela, sem refazer a janela (o foco pode já estar no campo seguinte).
+func _rename_division(id: int, text: String) -> void:
+	for d in _geo.get("division", []):
+		for item in [d] + d.children:
+			if int(item.id) == id:
+				item.name = text
+		var inside: Array = d.children.map(func(c): return int(c.id))
+		for r in _division_rows:
+			if r.id == id:
+				r.name = text
+			if r.id in inside:
+				r.parent = String(d.name)
+	if is_page_open("Subdivisões"):
+		_show_divisions()
+		division_table.select_id(open_division)
 
 
-## Uma linha da lista: a seta, a cor, o nome (abre e fecha o editor ali) e o nome do tipo.
-func _division_line(parent: VBoxContainer, d: Dictionary, indent: int, arrow_text: String) -> Control:
-	var id := int(d.id)
-	var is_open := open_division == id
-	var margin := MarginContainer.new()
-	margin.add_theme_constant_override("margin_left", indent)
-	parent.add_child(margin)
-	var card := PanelContainer.new()
-	var style := StyleBoxFlat.new()
-	style.bg_color = Color(1, 1, 1, 0.05) if is_open else Color(0, 0, 0, 0)
-	style.border_color = Color("#f2c46d") if is_open else Color(1, 1, 1, 0.14)
-	style.set_border_width_all(1)
-	style.content_margin_left = 6
-	style.content_margin_right = 6
-	style.content_margin_top = 2
-	style.content_margin_bottom = 8 if is_open else 2
-	card.add_theme_stylebox_override("panel", style)
-	margin.add_child(card)
-	var inner := VBoxContainer.new()
-	inner.add_theme_constant_override("separation", 7)
-	card.add_child(inner)
-	var row := HBoxContainer.new()
-	row.add_theme_constant_override("separation", 6)
-	row.custom_minimum_size.y = 30
-	inner.add_child(row)
-	var arrow := Label.new()
-	arrow.text = arrow_text
-	arrow.custom_minimum_size.x = 12
-	arrow.add_theme_color_override("font_color", Color("#f2c46d"))
-	row.add_child(arrow)
-	var swatch := ColorRect.new()
-	swatch.custom_minimum_size = Vector2(13, 13)
-	swatch.size_flags_vertical = Control.SIZE_SHRINK_CENTER
-	swatch.color = _rgb(int(d.get("color", 0)))
-	row.add_child(swatch)
-	var name_button := Button.new()
-	name_button.text = String(d.name)
-	name_button.flat = true
-	name_button.alignment = HORIZONTAL_ALIGNMENT_LEFT
-	name_button.clip_text = true
-	name_button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	name_button.tooltip_text = "Fechar" if is_open else "Ver e editar aqui"
-	name_button.pressed.connect(func() -> void: toggle_division(id))
-	row.add_child(name_button)
-	division_rows[id] = name_button
-	var text := String(d.label)
-	if indent == 0 and String(d.kind) == "municipio" and String(_sheet.kind) == "pais":
-		text += " · direto no país"
-	var pill := _pill(text, Color("#e0b45c") if d.differs else Color("#8fa9e0"))
-	if d.differs:
-		pill.tooltip_text = "Chamada diferente das outras deste nível"
-		pill.mouse_filter = Control.MOUSE_FILTER_PASS
-	row.add_child(pill)
-	if is_open:
-		_division_edit(inner, d, name_button, swatch)
-	return margin
+## As linhas que passam na busca e no filtro.
+func _show_divisions() -> void:
+	var text := _division_filter.strip_edges()
+	var label := division_kind.get_item_text(division_kind.selected) if division_kind.selected > 0 else ""
+	var shown := _division_rows.filter(func(r): return (text == "" or r.name.containsn(text) or r.parent.containsn(text)) and (label == "" or r.label == label))
+	division_table.show_rows(shown)
+	var sum := func(key: String) -> float: return shown.reduce(func(acc, r): return acc + (r[key] if r[key] != null else 0.0), 0.0)
+	division_totals.text = "Nenhuma subdivisão ainda." if _division_rows.is_empty() else "Subdivisões: %d de %d  ·  Área: %s km²  ·  População: %s" % [
+		shown.size(), _division_rows.size(), LayerPanel._thousands(roundi(sum.call("area"))), LayerPanel._thousands(roundi(sum.call("population")))]
 
 
 ## Abre a linha (ou fecha, se já é a aberta).
@@ -927,11 +1024,12 @@ func toggle_division(id: int) -> void:
 
 
 func _rebuild() -> void:
-	show_sheet(_sheet, _types, _calendars, _geo)
+	if not _sheet.is_empty():
+		show_sheet(_sheet, _types, _calendars, _geo)
 
 
-## O editor de uma subdivisão, dentro da linha dela.
-func _division_edit(box: VBoxContainer, d: Dictionary, name_button: Button, swatch: ColorRect) -> void:
+## O editor da subdivisão escolhida na tabela.
+func _division_edit(box: VBoxContainer, d: Dictionary) -> void:
 	var id := int(d.id)
 	var info: Dictionary = division_detail.call(id) if division_detail.is_valid() else {}
 	if info.is_empty():
@@ -944,8 +1042,8 @@ func _division_edit(box: VBoxContainer, d: Dictionary, name_button: Button, swat
 		var t := name_edit.text.strip_edges()
 		if t != "" and t != last_name[0]:
 			last_name[0] = t
-			name_button.text = t
 			name_changed.emit(id, t)
+			_rename_division.call_deferred(id, t)  # não no meio do clique na tabela que tirou o foco
 	name_edit.focus_exited.connect(commit_name)
 	name_edit.text_submitted.connect(func(_t: String) -> void: commit_name.call())
 	_edit_row(box, "Nome", name_edit)
@@ -961,7 +1059,7 @@ func _division_edit(box: VBoxContainer, d: Dictionary, name_button: Button, swat
 		var t := total.text.strip_edges()
 		if t != last_total[0]:
 			last_total[0] = t
-			division_total_set.emit(id, t)
+			division_total_set.emit.call_deferred(id, t)  # gravar refaz a janela: não no meio do clique que tirou o foco
 	total.focus_exited.connect(commit_total)
 	total.text_submitted.connect(func(_t: String) -> void: commit_total.call())
 	_edit_row(box, "População", total)
@@ -975,21 +1073,16 @@ func _division_edit(box: VBoxContainer, d: Dictionary, name_button: Button, swat
 	color.custom_minimum_size = Vector2(46, 26)
 	color.tooltip_text = "Cor no mapa"
 	color.color = _rgb(int(info.color))
-	var rgb_of := func(c: Color) -> int:
-		return (roundi(c.r * 255.0) << 16) | (roundi(c.g * 255.0) << 8) | roundi(c.b * 255.0)
-	color.color_changed.connect(func(c: Color) -> void:
-		swatch.color = c
-		entity_color_changed.emit(id, rgb_of.call(c), false))
-	color.popup_closed.connect(func() -> void: entity_color_changed.emit(id, rgb_of.call(color.color), true))
+	color.color_changed.connect(func(c: Color) -> void: entity_color_changed.emit(id, _rgb_of(c), false))
+	color.popup_closed.connect(func() -> void: entity_color_changed.emit(id, _rgb_of(color.color), true))
 	area_row.add_child(color)
 	_edit_row(box, "Área e cor", area_row)
 	var grid := GridContainer.new()
-	grid.columns = 2
+	grid.columns = 4
 	grid.add_theme_constant_override("h_separation", 6)
 	grid.add_theme_constant_override("v_separation", 6)
 	box.add_child(grid)
 	var paint := _grid_button(grid, "Pintar área", "Abre o pincel no globo, só dentro de quem está acima", func() -> void: division_paint_requested.emit(id, "pincel"))
-	paint.add_theme_stylebox_override("normal", UiKit.active_style())
 	paint.disabled = not info.ok
 	var boundary := _grid_button(grid, "Pincel de fronteira", "Desenha o limite dela à mão", func() -> void: division_paint_requested.emit(id, "fronteira"))
 	boundary.disabled = not info.ok or info.area_km2 <= 0.0
@@ -1051,6 +1144,10 @@ func _grid_button(grid: GridContainer, text: String, tip: String, on_press: Call
 	return b
 
 
+static func _rgb_of(c: Color) -> int:
+	return (roundi(c.r * 255.0) << 16) | (roundi(c.g * 255.0) << 8) | roundi(c.b * 255.0)
+
+
 static func _rgb(c: int) -> Color:
 	return Color8((c >> 16) & 255, (c >> 8) & 255, c & 255)
 
@@ -1086,7 +1183,7 @@ func _parent_line(box: VBoxContainer, label_text: String, parent_kind: String, m
 	if shown.is_empty():
 		var none := Label.new()
 		none.text = "nenhum" if parent_kind == "pais" else "direto no país"
-		none.modulate = Color(1, 1, 1, 0.6)
+		none.modulate = Color(1, 1, 1, 0.75)
 		row.add_child(none)
 	else:
 		var open := Button.new()
@@ -1135,10 +1232,10 @@ func _build_composition() -> void:
 			empty.append([cat, have])
 			continue
 		var caption := Button.new()
-		caption.text = "● %s%s" % [("▾ " if rows.is_empty() else ""), String(cat[1]).to_upper()]
+		caption.text = "● %s%s" % [("▾ " if rows.is_empty() else ""), String(cat[1])]
 		caption.flat = true
 		caption.alignment = HORIZONTAL_ALIGNMENT_LEFT
-		caption.add_theme_font_size_override("font_size", 13)
+		caption.add_theme_font_size_override("font_size", 14)
 		caption.add_theme_color_override("font_color", CATEGORY_COLORS[cat[0]])
 		caption.add_theme_color_override("font_disabled_color", CATEGORY_COLORS[cat[0]])
 		caption.disabled = not rows.is_empty()
@@ -1159,7 +1256,7 @@ func _build_composition() -> void:
 			var fold := Button.new()
 			fold.text = "%s (0) ▸" % cat[1]
 			fold.flat = true
-			fold.add_theme_font_size_override("font_size", 13)
+			fold.add_theme_font_size_override("font_size", 14)
 			fold.modulate = Color(1, 1, 1, 0.7)
 			fold.pressed.connect(func() -> void:
 				_category_open[String(cat[0])] = true
@@ -1212,7 +1309,7 @@ func _composition_row(box: VBoxContainer, entry_name: String, share: float, orig
 	bar.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	bar.custom_minimum_size = Vector2(64, 10)
 	var track := StyleBoxFlat.new()
-	track.bg_color = Color(0, 0, 0, 0.35)
+	track.bg_color = Color(UiKit.INK, 0.15)
 	track.set_corner_radius_all(5)
 	var fill := StyleBoxFlat.new()
 	fill.bg_color = color
@@ -1327,14 +1424,6 @@ func _build_links() -> void:
 
 ## Só para países e províncias: a camada do nível (o território pintado, a cor, pintar e apagar).
 func _build_territory() -> void:
-	_territory_msg = null
-	for b in _actions.get_children():
-		_actions.remove_child(b)
-		b.queue_free()
-	_actions_wrap.hide()
-	_has_actions = false
-	if not _geo.has("territory"):
-		return
 	var info: Dictionary = _geo.territory
 	var eid := int(_sheet.id)
 	var box := _section("Território" if _sheet.kind in ["pais", "provincia", "municipio"] else "Área no mapa")
@@ -1344,29 +1433,36 @@ func _build_territory() -> void:
 	var area := Label.new()
 	area.text = "%s km²" % LayerPanel._thousands(roundi(info.area_km2)) if info.area_km2 > 0.0 else "Sem território"
 	area.add_theme_font_size_override("font_size", 18)
-	area.modulate = Color(1, 1, 1, 1.0 if info.area_km2 > 0.0 else 0.6)
+	area.modulate = Color(1, 1, 1, 1.0 if info.area_km2 > 0.0 else 0.75)
 	area.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	row.add_child(area)
 	var picker := ColorPickerButton.new()
 	picker.edit_alpha = false
 	picker.custom_minimum_size = Vector2(46, 30)
 	picker.tooltip_text = "Cor no mapa"
-	picker.color = Color8((info.color >> 16) & 255, (info.color >> 8) & 255, info.color & 255)
-	var rgb_of := func(c: Color) -> int:
-		return (roundi(c.r * 255.0) << 16) | (roundi(c.g * 255.0) << 8) | roundi(c.b * 255.0)
-	picker.color_changed.connect(func(c: Color) -> void: entity_color_changed.emit(eid, rgb_of.call(c), false))
-	picker.popup_closed.connect(func() -> void: entity_color_changed.emit(eid, rgb_of.call(picker.color), true))
+	picker.color = _rgb(int(info.color))
+	picker.color_changed.connect(func(c: Color) -> void: entity_color_changed.emit(eid, _rgb_of(c), false))
+	picker.popup_closed.connect(func() -> void: entity_color_changed.emit(eid, _rgb_of(picker.color), true))
 	row.add_child(picker)
-	var paint := Button.new()  # a ação principal vai para a barra de ações, abaixo do cabeçalho
+	var actions := HFlowContainer.new()
+	actions.add_theme_constant_override("h_separation", 6)
+	actions.add_theme_constant_override("v_separation", 6)
+	box.add_child(actions)
+	var paint := Button.new()
 	paint.text = "Pintar território"
 	paint.icon = UiIcons.get_icon("territory", 16)
 	paint.disabled = not info.ok
 	paint.tooltip_text = "Pinta no globo com o pincel; pintar sobre outro do mesmo nível toma o território dele" if info.ok else "Este cadastro tem um id acima de 65535: a camada política não comporta"
 	paint.pressed.connect(func() -> void: territory_paint_requested.emit())
-	paint.add_theme_stylebox_override("normal", UiKit.active_style())
+	UiKit.primary(paint)
 	paint.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	_actions.add_child(paint)
-	_has_actions = true
+	actions.add_child(paint)
+	var boundary := Button.new()
+	boundary.text = "Pincel de fronteira"
+	boundary.disabled = not info.ok
+	boundary.tooltip_text = "Desenha o limite à mão"
+	boundary.pressed.connect(func() -> void: territory_boundary_requested.emit())
+	actions.add_child(boundary)
 	var clear := Button.new()
 	clear.text = "Apagar"
 	clear.disabled = info.area_km2 <= 0.0
@@ -1386,7 +1482,7 @@ func _build_territory() -> void:
 		claim.disabled = not info.ok
 		claim.tooltip_text = "Pinta o que este país reivindica, inclusive sobre outro país: a fronteira não muda (Ctrl+Z desfaz)"
 		claim.pressed.connect(func() -> void: territory_claim_requested.emit())
-		_actions.add_child(claim)
+		actions.add_child(claim)
 		for c in info.claims.claims:
 			box.add_child(_note("Reivindica %s km² de %s" % [LayerPanel._thousands(roundi(c.km2)), c.name]))
 		for c in info.claims.claimed_by:
@@ -1397,7 +1493,7 @@ func _build_territory() -> void:
 
 
 func _build_places() -> void:
-	_place_pickers.clear()
+	_place_message = null
 	_fixed_label = null
 	_create_place_btn = null
 	if _geo.is_empty():
@@ -1431,8 +1527,8 @@ func _build_places() -> void:
 		if what != "ponto":
 			var detail := Label.new()
 			detail.text = what
-			detail.add_theme_font_size_override("font_size", 12)
-			detail.modulate = Color(1, 1, 1, 0.6)
+			detail.add_theme_font_size_override("font_size", 14)
+			detail.modulate = Color(1, 1, 1, 0.75)
 			row.add_child(detail)
 		row.add_child(_pill(UiKit.role_label(p.role), color))
 		var edit_button := Button.new()
@@ -1498,7 +1594,7 @@ func _build_places() -> void:
 	_pin_forms.append(created)
 	_fixed_label = Label.new()
 	_fixed_label.text = _geo.fixed_text
-	_fixed_label.add_theme_font_size_override("font_size", 13)
+	_fixed_label.add_theme_font_size_override("font_size", 14)
 	_fixed_label.modulate = Color(1, 1, 1, 0.7)
 	created.add_child(_fixed_label)
 	var new_row := HBoxContainer.new()
@@ -1529,6 +1625,8 @@ func _build_places() -> void:
 		if name_edit.text.strip_edges() != "":
 			place_created.emit(name_edit.text.strip_edges(), kind_keys[kind.selected], radius.value, role_keys[role.selected]))
 	new_row2.add_child(_create_place_btn)
+	_place_message = _note("")
+	box.add_child(_place_message)
 
 
 ## Editar um lugar: nome, tipo e raio (Salvar) e a posição (Mover no globo: o próximo clique). Tudo desfaz com Ctrl+Z.
@@ -1589,7 +1687,7 @@ func _build_population() -> void:
 	var total_label := Label.new()
 	total_label.text = "Total: %s" % fmt.call(pop.total) if pop.has_total else "Sem população total"
 	total_label.add_theme_font_size_override("font_size", 18)
-	total_label.modulate = Color(1, 1, 1, 1.0 if pop.has_total else 0.6)
+	total_label.modulate = Color(1, 1, 1, 1.0 if pop.has_total else 0.75)
 	total_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	total_row.add_child(total_label)
 	if pop.has_total:
@@ -1649,7 +1747,7 @@ func _build_population() -> void:
 		box.add_child(_note("Fora das cidades: %s" % fmt.call(pop.outside)))
 	elif pop.has_total:
 		var over := _note("As cidades passam do total em %s" % fmt.call(-pop.outside))
-		over.modulate = Color(1.0, 0.6, 0.5)
+		over.add_theme_color_override("font_color", UiKit.WARN_INK)
 		box.add_child(over)
 	for c in _sheet.compositions:
 		var when2: String = _geo.dates_d.get(int(c.id), "")
@@ -1965,7 +2063,7 @@ func _card(title: String) -> VBoxContainer:
 ## Um filete fino entre linhas de uma lista.
 func _rule(box: VBoxContainer) -> void:
 	var line := ColorRect.new()
-	line.color = Color(1, 1, 1, 0.08)
+	line.color = Color(UiKit.INK, 0.12)
 	line.custom_minimum_size = Vector2(0, 1)
 	box.add_child(line)
 
@@ -1974,8 +2072,8 @@ func _rule(box: VBoxContainer) -> void:
 func _pill(text: String, color: Color) -> PanelContainer:
 	var pill := PanelContainer.new()
 	var style := StyleBoxFlat.new()
-	style.bg_color = Color(color.r, color.g, color.b, 0.16)
-	style.border_color = Color(color.r, color.g, color.b, 0.7)
+	style.bg_color = Color(color, 0.35)
+	style.border_color = color
 	style.set_border_width_all(1)
 	style.set_corner_radius_all(9)
 	style.content_margin_left = 8
@@ -1985,8 +2083,7 @@ func _pill(text: String, color: Color) -> PanelContainer:
 	pill.add_theme_stylebox_override("panel", style)
 	var label := Label.new()
 	label.text = text
-	label.add_theme_font_size_override("font_size", 12)
-	label.add_theme_color_override("font_color", color.lightened(0.25))
+	label.add_theme_font_size_override("font_size", 14)
 	pill.add_child(label)
 	pill.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	return pill

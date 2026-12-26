@@ -84,6 +84,7 @@ func run() -> void:
 	# 2. O texto digitado numa ficha vai para a entidade dela, mesmo se outra ficha abrir antes de o foco sair (clique no globo).
 	var b: int = reg.Create("pais", "Reino B")
 	hub.open(pais)
+	open_pages(sheet, ["Ficha", "Lugares", "População"])
 	var f: Dictionary = sheet._fields["pais.governo"]
 	f.row.visible = true
 	f.editor.text = "texto digitado na ficha de A"
@@ -121,11 +122,11 @@ func run() -> void:
 
 	# 4. Clicar no mapa dentro da própria presença não refaz a ficha (o que se digita fica).
 	hub.open(pais)
-	var nome: LineEdit = _find(sheet._body, "LineEdit", "nome do lugar")
+	var nome: LineEdit = _find(sheet.page_windows["Lugares"], "LineEdit", "nome do lugar")
 	nome.text = "Meu lugar novo"
 	var n: int = hub.pick(EvronGeo.dir(12.5, 21.5), 0.0)
 	await frames(2)
-	var depois = _find(sheet._body, "LineEdit", "nome do lugar")
+	var depois = _find(sheet.page_windows["Lugares"], "LineEdit", "nome do lugar")
 	if n != 1 or depois != nome or not is_instance_valid(nome) or depois.text != "Meu lugar novo":
 		return fail("o clique na própria presença não deve refazer a ficha (achou %d; mesmo campo=%s)" % [n, depois == nome])
 	ok("4: clique na presença da ficha aberta não refaz a ficha")
@@ -139,7 +140,7 @@ func run() -> void:
 		return fail("o menu mostra no máximo %d lugares e um aviso de que há mais (itens=%d)" % [hub.PLACE_CHOICES, pick.item_count])
 	if pick.get_item_text(0) != "Vale":
 		return fail("os lugares da própria ficha vêm primeiro: '%s'" % pick.get_item_text(0))
-	var busca: LineEdit = _find(sheet._body, "LineEdit", "buscar lugar")
+	var busca: LineEdit = _find(sheet.page_windows["População"], "LineEdit", "buscar lugar")
 	busca.text = "Lugar 204"
 	busca.text_changed.emit("Lugar 204")
 	var achou := false
@@ -212,6 +213,7 @@ func run() -> void:
 	reg.AddPresenceDuring(p8, l8, "capital", "alta", ALWAYS, 5000)  # a capital só vale até o instante 5000
 	hub.set_time(1000)
 	hub.open(p8)
+	open_pages(sheet, ["Lugares", "População"])
 	if sheet._sheet.presences.size() != 1 or map.item_count != 1:
 		return fail("em 1000 a capital vale")
 	var rebuilds := 0
@@ -231,17 +233,17 @@ func run() -> void:
 	var s_now: Dictionary = reg.Sheet(p8, hub.shown_t)
 	if s_now.hash() != hub._sheet_hash:
 		return fail("a ficha deveria continuar a mesma")
-	var body_before = sheet._body
+	var body_before = sheet._pages["Lugares"]
 	for i in 5:
 		hub.set_time(t + i + 1)
 		hub._last_rebuild_ms -= 1000
 		hub.tick()
-	if sheet._body != body_before:
+	if sheet._pages["Lugares"] != body_before:
 		return fail("o relógio andou sem mudar nada da ficha: ela não pode ser refeita (o corpo da ficha foi recriado)")
 	hub.set_time(6000)  # a capital terminou em 5000: agora a ficha muda e é relida
 	hub._last_rebuild_ms -= 1000
 	hub.tick()
-	if sheet._body == body_before or sheet._sheet.presences.size() != 0 or map.item_count != 0:
+	if sheet._pages["Lugares"] == body_before or sheet._sheet.presences.size() != 0 or map.item_count != 0:
 		return fail("depois de 5000 a capital não vale: a ficha e o mapa deveriam ter sido relidos")
 	# Menu aberto: a ficha espera.
 	hub.set_time(7000)

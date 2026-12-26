@@ -319,6 +319,7 @@ func _with_scene() -> void:
 	if palette.values().any(func(c): return c != DiplomacyController.NEUTRAL):
 		return fail("sem país escolhido, todos neutros: %s" % [palette])
 	hub.open(a)
+	hub.sheet.show_page("Governo")
 
 	# Uma data depois a relação muda; na data passada, o mapa mostra a de antes.
 	if not clock.advance_by(30 * DAY):
@@ -361,8 +362,8 @@ func _with_scene() -> void:
 		return fail("depois de mudar, a ficha oferece anotar na crônica")
 	card.note_button.pressed.emit()
 	await frames(2)
-	if not main._dock["chronicle"].visible or hub.sheet.visible or reg.Chronicle(0, "", ALWAYS, FOREVER, 10).size() != 0:
-		return fail("a crônica abre com o rascunho, no lugar da ficha, sem gravar nada")
+	if not main._dock["chronicle"].visible or not hub.sheet.visible or reg.Chronicle(0, "", ALWAYS, FOREVER, 10).size() != 0:
+		return fail("a crônica abre com o rascunho, ao lado da ficha, sem gravar nada")
 	var before: Vector2i = tree.root.size
 	for size in [before, Vector2i(1280, 720)]:
 		tree.root.size = size

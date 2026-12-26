@@ -55,7 +55,7 @@ func _ready() -> void:
 	box.add_child(help)
 	_message = Label.new()
 	_message.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	_message.modulate = Color(1.0, 0.85, 0.4)
+	_message.add_theme_color_override("font_color", UiKit.WARN_INK)
 	box.add_child(_message)
 
 	_title(box, "Novo tipo de entidade")
