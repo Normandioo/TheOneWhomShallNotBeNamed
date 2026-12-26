@@ -19,6 +19,8 @@ func _editing(aren: int, state: int, county: int) -> void:
 	await frames(2)
 	if reg.Name(county) != "Vale Salgado" or sheet.division_table._items[county].get_text(0) != "Vale Salgado":
 		return fail("o nome muda na linha: %s" % reg.Name(county))
+	if not sheet._pages["Subdivisões"].find_children("*", "Label", true, false).any(func(l): return l.text == "Vale Salgado"):
+		return fail("o nome muda no título do cartão")
 	sheet.division_editor.name.text = "Vale do Sal"
 	sheet.division_editor.name.text_submitted.emit("Vale do Sal")
 	sheet.division_editor.total.text = "abc"

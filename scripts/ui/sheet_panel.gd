@@ -1043,6 +1043,7 @@ func _division_edit(box: VBoxContainer, d: Dictionary) -> void:
 		if t != "" and t != last_name[0]:
 			last_name[0] = t
 			name_changed.emit(id, t)
+			(box.get_child(0) as Label).text = t  # o título do cartão
 			_rename_division.call_deferred(id, t)  # não no meio do clique na tabela que tirou o foco
 	name_edit.focus_exited.connect(commit_name)
 	name_edit.text_submitted.connect(func(_t: String) -> void: commit_name.call())
