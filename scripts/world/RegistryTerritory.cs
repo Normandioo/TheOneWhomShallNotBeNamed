@@ -297,13 +297,13 @@ public partial class Registry
     }
 
     /// Dividir um território: o cadastro novo que recebe o lado que sai. Copia a identidade (resumo, campos, etiquetas, nomes de nível, como
-    /// Duplicate) e os vínculos de SAÍDA em aberto (idioma oficial, o país de uma província); as presenças e quem aponta para o original ficam
+    /// Duplicate) e os vínculos de SAÍDA em aberto (idioma oficial, o país de uma província); as presenças, a diplomacia e quem aponta para o original ficam
     /// com ele (as subdivisões que caem do outro lado são religadas por quem divide).
     public long SplitCopy(long id, string newName) => _db.Tx(() =>
     {
         long copy = Duplicate(id, false, newName);
         _db.Run("insert into relation(type, src, dst, valid_from, valid_to, note) select type, @1, dst, valid_from, valid_to, note from relation " +
-                "where src = @0 and valid_to = @2", id, copy, Forever);
+                $"where src = @0 and valid_to = @2 and {NotDiplomatic}", id, copy, Forever);
         return copy;
     });
 

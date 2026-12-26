@@ -333,7 +333,7 @@ public partial class Registry
         foreach (var r in _db.Rows($"select r.id, r.type, r.src, r.dst, r.valid_from, r.valid_to, t.out_label, t.in_label, " +
                                    $"{string.Format(nameAt, "r.src")}, {string.Format(nameAt, "r.dst")}, es.kind, ed.kind " +
                                    "from relation r join relation_type t on t.code = r.type join entity es on es.id = r.src join entity ed on ed.id = r.dst " +
-                                   "where (r.src = @0 or r.dst = @0) and r.valid_from <= @1 and @1 < r.valid_to order by t.out_label, r.id", id, t))
+                                   $"where (r.src = @0 or r.dst = @0) and r.{NotDiplomatic} and r.valid_from <= @1 and @1 < r.valid_to order by t.out_label, r.id", id, t))
         {
             bool outgoing = Convert.ToInt64(r[2]) == id;
             links.Add(new Dictionary { ["id"] = Convert.ToInt64(r[0]), ["type"] = Str(r[1]), ["outgoing"] = outgoing,
@@ -345,12 +345,13 @@ public partial class Registry
         return new Dictionary { ["id"] = id, ["kind"] = kind, ["label"] = DivisionName(id), ["name"] = NameAt(id, t) is { Length: > 0 } n ? n : Name(id), ["summary"] = Str(e[0][1]),
                                 ["names"] = names, ["tags"] = Tags(id), ["fields"] = fields, ["links"] = links,
                                 ["calendars"] = CalendarsOf(id, t), ["presences"] = PresencesOf(id, t), ["estimates"] = EstimatesOf(id, t), ["population"] = PopulationOf(id, t),
-                                ["compositions"] = CompositionsOf(id, t) };
+                                ["compositions"] = CompositionsOf(id, t),
+                                ["diplomacy"] = kind == "pais" ? Diplomacy(id, t) : new Array<Dictionary>() };  // RegistryChronicle.cs
     }
 
     /// Tipos de vínculo que uma ficha desse tipo pode criar como origem: code, label e dst_kind ("" = qualquer).
     public Array<Dictionary> LinkTypesFor(string kind) => new(
-        _db.Rows("select code, out_label, dst_kind from relation_type where src_kind is null or src_kind = @0 order by out_label", kind)
+        _db.Rows("select code, out_label, dst_kind from relation_type where (src_kind is null or src_kind = @0) and code not like 'dip.%' order by out_label", kind)
            .Select(r => new Dictionary { ["code"] = Str(r[0]), ["label"] = Str(r[1]), ["dst_kind"] = Str(r[2]) }));
 
     /// Remove um vínculo criado por engano (para encerrar um vínculo na história, use EndLink).

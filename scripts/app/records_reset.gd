@@ -45,7 +45,7 @@ func warnings(kinds: Array) -> Array:
 		out.append("As %d subdivisões de 1º nível continuam no mundo, sem país." % counts.provincia)
 	if ("pais" in kinds or "provincia" in kinds) and not "municipio" in kinds and counts.get("municipio", 0) > 0:
 		out.append("As %d subdivisões de 2º nível continuam no mundo, sem o cadastro de cima que for apagado." % counts.municipio)
-	out.append("Recursos, economia e atividades econômicas das cidades, calendários, regras, tipos, campos e o relevo continuam.")
+	out.append("Recursos, economia e atividades econômicas das cidades, calendários, regras, tipos, campos, a crônica e o relevo continuam.")
 	return out
 
 

@@ -69,6 +69,7 @@ static func of(key: String, m) -> Array:
 		"pg_territorio": return _sheet_territory(m)
 		"pg_calendarios": return _sheet_calendars(m)
 		"registros": return _registry(m)
+		"cronica": return _chronicle(m)
 		"sobreposicoes": return _overlays(m)
 		"territorio": return _brush(m)
 		"relevo": return _relief(m)
@@ -155,6 +156,8 @@ static func _modes(m) -> Array:
 			"abra o mapa de culturas.", mode),
 		step("Biomas", "Bio mostra todos os biomas da camada editável: nasce igual ao mapa do Gleba e muda quando você pinta biomas pela barra Esculpir relevo.",
 			[these([rail._level_buttons["bioma"]])], "clique em Bio.", mode),
+		step("Relações entre países", "Dip pinta cada país na cor da relação dele com o país selecionado: aliado, inimigo, vassalo… Clique noutro país para ver as dele. Consultando uma data passada, valem as relações daquela data.",
+			[these([rail._level_buttons["relacoes"]])], "clique em Dip.", func(): return m.territories.relations_view),
 		step("Recursos", "Rec mostra todos os recursos da natureza juntos, cada um na sua cor, com os pontos marcados. A legenda acima dos modos liga e desliga cada recurso; clicar num lugar abre o recurso no painel.",
 			[these([rail._level_buttons["recursos"]])], "clique em Rec.", func(): return m.resources.rec),
 		step("Satélite e visão geral", "O primeiro ícone da linha Planeta abre as vistas do planeta (satélites e o mapa político); a bolinha marca a atual.",
@@ -209,6 +212,9 @@ static func _government(m) -> Array:
 		out.append(step("Pertence a", "A cadeia até o país. Clicar num nome abre a ficha dele. Digite no campo para trocar o país ou a subdivisão de cima; o ✕ tira o vínculo (a pintura continua). No alto da ficha, Como se chama muda o nome do tipo só desta.",
 			[box(page, "Pertence a")], "clique no nome do país.", func(): return m.domains.current()))
 	out.append(step("Ações rápidas", "Pintar território abre o pincel no território deste cadastro.", [these([sheet._actions])], "", Callable()))
+	if sheet.diplomacy_card != null:
+		out.append(step("Diplomacia", "Com quem este país é aliado, inimigo, vassalo… Busque outro país, escolha a relação e a data em que ela começa. Clicar num país da lista muda ou encerra a relação e mostra o histórico. Quem não está na lista é neutro.",
+			[box(page, "Diplomacia")], "busque outro país.", func(): return sheet.open_relation))
 	out.append(relations)
 	return out
 
@@ -419,6 +425,18 @@ static func _settlements(m) -> Array:
 	]
 
 
+static func _chronicle(m) -> Array:
+	var panel = m._dock["chronicle"]
+	return [
+		step("A crônica", "O que aconteceu no mundo, do mais novo ao mais antigo. Quem escreve é você: nada aqui é calculado. Clicar num título abre o texto e os botões de ir à data, ver no mapa e editar.",
+			[these([panel])]),
+		step("Escrever", "Título, tipo, países, começo e fim, texto e, se quiser, o lugar no globo. Depois de mudar uma relação entre países, a ficha oferece uma linha pronta para cá.",
+			[these([panel.new_button])], "abra ＋ Novo acontecimento e depois cancele.", func(): return panel.form_box.visible),
+		step("Filtros", "Por país, por tipo e por anos. Um acontecimento comprido aparece em todos os anos que tocou.",
+			[these([panel.filter_country, panel.filter_kind, panel.filter_from, panel.filter_to])], "escreva um ano e depois apague.", func(): return panel.filter_from.text),
+	]
+
+
 static func _calendar_window(m) -> Array:
 	var panel = m._dock["calendar"]
 	return [
@@ -441,6 +459,8 @@ static func _types(m) -> Array:
 			"troque o tipo do campo.", func(): return panel._field_type.selected),
 		step("Para quais tipos", "Marque os tipos que terão o campo e aperte Adicionar campo.", [these([panel._kind_checks])]),
 		step("Novo tipo de vínculo", "Como o vínculo se lê na origem e no destino (Protege / Protegida por) e entre quais tipos vale.", [these([panel._rel_out.get_parent(), panel._rel_src.get_parent()])]),
+		step("Relações entre países", "Os nomes e as cores que aparecem na ficha dos países e no mapa de relações. Mude e aperte Gravar; a última linha cria uma nova. Com o segundo nome (Vassalo de / Suserano de) a relação tem um lado e outro. Só se apaga a que nenhum país usa.",
+			[these([panel.diplomacy_rows, panel.diplomacy_new[0].get_parent()])]),
 		step("Nova camada do mapa", "Uma camada para os marcadores por lugar: nome, cor e quais tipos ela mostra.", [these([panel._layer_name.get_parent(), panel._layer_checks])]),
 	]
 

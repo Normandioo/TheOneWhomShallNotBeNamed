@@ -33,6 +33,7 @@ scripts/
     RegistryTypes.cs / RegistryRules.cs / RegistryWorldFile.cs (C#, partes do Registry) tipos, campos e camadas como dados;
                      regras declarativas e fixações; o mundo como pasta .world
     RegistryTerrain.cs (C#, parte do Registry) o relevo editado no banco, em blocos de 64 px com uma versão por data (`terrain_version`)
+    RegistryChronicle.cs (C#, parte do Registry) diplomacia (situações entre países, com data) e crônica (o que aconteceu)
     RegistryUndo.cs  (C#, parte do Registry) o desfazer dos cadastros: gatilhos temporários que anotam o que muda entre BeginRecord e EndRecord
     RegistryResources.cs (C#, parte do Registry) catálogo de recursos e ocorrências; cada gravação devolve um ResourceEdit
     Vec.cs           (C#) vetor em double na esfera (distâncias)
@@ -48,7 +49,9 @@ scripts/
                      sob demanda, imagem composta do globo, paleta e destaque do selecionado, máscara, avisos, importar PNG, gravação
     perf_monitor.gd  o monitor de desempenho (F3, arrastável): quadros, RAM, GPU, tempo das operações (PerfMonitor.start/stop) e perf.csv
     rules_controller.gd a janela de regras: montar, executar na data mostrada e fixar valores
-    types_controller.gd o designer de tipos, campos, camadas do mapa e vínculos
+    types_controller.gd o designer de tipos, campos, camadas do mapa, vínculos e relações entre países
+    diplomacy_controller.gd o mapa por relação: a cor de cada país pela situação com o escolhido, a legenda e as mudanças feitas na ficha
+    chronicle_controller.gd a janela da crônica: lista, filtros, gravar, apagar, ir à data e ao lugar, clique que escolhe o lugar
     resource_controller.gd painel de recursos, camada das ocorrências e o clique no globo (colocar, mover, escolher)
     generator_controller.gd prévia, tirar sugestão pelo clique, aplicar e descartar
     world_files.gd   exportar e importar o mundo como pasta .world
@@ -78,6 +81,9 @@ scripts/
     search_panel.gd  busca nos cadastros (nome, filtro de tipo) e o menu "Novo" (seis tipos e a sociedade)
     sheet_panel.gd   a ficha: identidade, resumo, etiquetas, nomes, conteúdo gerado dos campos, relações, calendários, duplicar e excluir
     calendar_panel.gd janela dos calendários locais: os cadastrados e o formulário de um novo (com a primeira era)
+    diplomacy_card.gd, diplomacy_legend.gd  a diplomacia de um país (na página Relações da ficha) e a legenda do mapa por relação
+    chronicle_panel.gd a crônica: a lista com filtros e o formulário de um acontecimento
+    date_field.gd    dia, mês e ano do calendário universal num campo só
     presence_panel.gd camadas e escopo do mapa de presenças (a ficha aberta ou todas as entidades)
     territory_panel.gd a barra do modo pintar território (pincel, balde, borracha, raio, "só em terra", área, Terminar)
     time_bar.gd      placa da data (topo, ao centro) e janela do calendário: data, pausa, velocidade, avanços, consulta
@@ -623,3 +629,25 @@ afluente é retirada. Os trechos são os de `rivers_indexed.rgbaf` (satélite e 
 
 Falta (próximas etapas): o clique, o balde e a área ainda são por pixel do mapa. O pincel redondo continua
 preciso só até o pixel do mapa.
+
+## Diplomacia e crônica (migração 32)
+
+A ideia das relações entre países veio do Azgaar's Fantasy Map Generator; nenhum trecho do código dele foi usado.
+
+- **Relação entre países** (`RegistryChronicle.cs`): um vínculo (`relation`) de um tipo diplomático. O código do tipo começa por `dip.` e
+  ele tem uma linha em `diplomacy_type` (mão dupla ou única, e a cor vista de cada lado). Vêm sete: aliado, amigo, suspeita, rival, inimigo,
+  desconhecido e vassalo/suserano; em Mundo → Tipos se cria, renomeia, troca a cor e apaga a que ninguém usa.
+- **Sem registro = neutro.** Não se grava um vínculo para cada par do mundo.
+- **Um par tem no máximo uma situação por instante**, seja qual for o sentido. `SetDiplomacy(a, b, tipo, t)` encerra em t a que valia e abre a
+  nova (tipo `""` só encerra); `LinkDuring` recusa a sobreposição para quem gravar por outro caminho. Os vínculos comuns da ficha não listam as
+  relações `dip.`, e dividir um país não copia as dele.
+- **Mapa por relação** (modo Dip): `TerritoryEditor.set_relations_view(on, colors)` troca só a paleta da camada de países; o escolhido é o
+  país selecionado e a data é a mostrada, então consultar o passado mostra as relações de lá. O shader muda o tom das cores
+  (`map_tone`, em `globe.gdshader`); `diplomacy_legend.gd` repete a conta, para a legenda ter as cores que se veem.
+- **Crônica** (`chronicle_event`, `chronicle_country`): título, tipo (texto livre), começo e fim (o último instante, incluído), texto, países e um
+  ponto opcional. Quem escreve é o mestre: nada é calculado, e uma guerra é só um acontecimento com texto. Não é a agenda do `world_clock.gd`, que
+  cuida de eventos futuros. Mudar uma relação oferece uma linha pronta, que só é gravada se ele quiser.
+- Apagar um país tira o nome dele dos acontecimentos, mas os acontecimentos ficam. Tudo passa por `DomainHub.record` e desfaz com Ctrl+Z.
+
+**Limites:** a lista mostra os 200 acontecimentos mais novos do filtro; as datas são só no calendário universal; não há distinção entre o que o
+mestre e os jogadores veem.

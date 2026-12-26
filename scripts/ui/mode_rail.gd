@@ -19,8 +19,9 @@ const ICON := 20
 const WORLD := [["pais", "politics", "Política: países", "Pol"], ["subdivisoes", "organization", "Política: subdivisões do país aberto (cada uma na sua cor, os outros países em cinza)", "Sub"], ["religiao", "religion", "Religião", "Rel"], ["cultura", "culture", "Cultura", "Cul"],
 	["etnia", "ethnicity", "Etnia", "Etn"], ["raca", "race", "Raça", "Raç"], ["idioma", "language", "Idioma", "Idi"],
 	["bioma", "ecology", "Biomas (a camada editável: todos os biomas; pinte pela barra Esculpir relevo)", "Bio"],
+	["relacoes", "diplomacy", "Relações: cada país na cor da relação dele com o país selecionado (aliado, inimigo, vassalo…)", "Dip"],
 	["recursos", "resources", "Recursos: todos juntos, cada um na sua cor (a legenda liga e desliga; o clique abre o recurso)", "Rec"]]
-const LEVEL_NAME := {"pais": "político", "subdivisoes": "subdivisões", "religiao": "religiões", "cultura": "culturas", "etnia": "etnias", "raca": "raças", "idioma": "idiomas", "bioma": "biomas", "recursos": "recursos"}
+const LEVEL_NAME := {"pais": "político", "subdivisoes": "subdivisões", "religiao": "religiões", "cultura": "culturas", "etnia": "etnias", "raca": "raças", "idioma": "idiomas", "bioma": "biomas", "relacoes": "relações", "recursos": "recursos"}
 # Grupo de camadas (planeta): [grupo em MapLayers, ícone]
 const PLANET := [["Relevo", "relief"], ["Clima", "climate"], ["Ecologia", "ecology"], ["Solos", "soils"], ["Hidrologia", "hydrology"],
 	["Geologia", "geology"], ["Organização", "organization"]]
@@ -116,7 +117,7 @@ func _style(b: Button, icon_name: String, caption: String) -> void:
 	b.text = caption
 	b.vertical_icon_alignment = VERTICAL_ALIGNMENT_TOP
 	b.add_theme_font_size_override("font_size", 11)
-	b.custom_minimum_size = Vector2(52, 48)
+	b.custom_minimum_size = Vector2(48, 48)
 	b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 
 

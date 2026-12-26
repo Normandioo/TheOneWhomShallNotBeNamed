@@ -25,6 +25,7 @@ signal relief_tutorial_requested  # o botão "?" da barra de relevo
 signal data_paint_requested(level: String, category: int)
 signal flat_toggled(on: bool)   # globo ou mapa plano
 signal ruler_toggled(on: bool)  # a régua de distâncias  # pintar lagos ou biomas (TerritoryEditor.DATA_LEVELS)
+signal chronicle_requested     # o botão Crônica: abre ou fecha a lista dos acontecimentos
 signal registry_requested      # o botão Registros: abre ou fecha a árvore de todos os cadastros
 signal resources_toggled(open: bool)  # o painel de recursos
 signal settlements_toggled(open: bool)  # o painel dos povoados (produção)
@@ -41,6 +42,7 @@ var flat_toggle: Button
 var ruler_toggle: Button
 var edit_bar: PanelContainer  # embaixo, ao centro: o main a põe no HUD
 var world_block: PanelContainer  # no alto à direita: o main o põe no HUD
+var chronicle_button: Button      # "Crônica", no bloco do alto à direita
 var status_items: HBoxContainer  # "salvo" e a contagem: o main põe na barra de estado
 var time_slot: VBoxContainer     # onde a barra de tempo é encaixada, no alto do world_block
 var _buttons: Array[Button] = []
@@ -112,7 +114,9 @@ func _build_world_block() -> void:
 	world_block = PanelContainer.new()
 	world_block.add_theme_stylebox_override("panel", UiKit.metal_style(Color("#1b262a"), 8, 6))
 	world_block.custom_minimum_size = Vector2(BLOCK_WIDTH, 0)
-	world_block.resized.connect(func() -> void: world_block.size = world_block.get_combined_minimum_size())
+	var shrink := func() -> void: world_block.size = world_block.get_combined_minimum_size()
+	world_block.resized.connect(shrink)
+	world_block.minimum_size_changed.connect(shrink)  # um aviso recém-mostrado ainda não tem largura e pede altura demais por um quadro
 	var box := VBoxContainer.new()
 	box.add_theme_constant_override("separation", 6)
 	world_block.add_child(box)
@@ -135,6 +139,11 @@ func _build_world_block() -> void:
 	registry.tooltip_text = "Todos os cadastros do mundo, por tipo · O"
 	registry.pressed.connect(func() -> void: registry_requested.emit())
 	row.add_child(registry)
+	chronicle_button = Button.new()
+	chronicle_button.text = "Crônica"
+	chronicle_button.tooltip_text = "O que aconteceu no mundo: guerras, tratados, coroações… por data"
+	chronicle_button.pressed.connect(func() -> void: chronicle_requested.emit())
+	row.add_child(chronicle_button)
 	var world := MenuButton.new()  # o mundo como um todo: o que o configura, exportar e importar
 	world.text = "Mundo"
 	world.flat = false

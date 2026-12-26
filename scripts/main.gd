@@ -30,6 +30,10 @@ const LayerPanel = preload("res://scripts/ui/layer_panel.gd")
 const LegendPanel = preload("res://scripts/ui/legend_panel.gd")
 const ModeRail = preload("res://scripts/ui/mode_rail.gd")
 const RecLegend = preload("res://scripts/ui/rec_legend.gd")
+const DiplomacyLegend = preload("res://scripts/ui/diplomacy_legend.gd")
+const DiplomacyController = preload("res://scripts/app/diplomacy_controller.gd")
+const ChroniclePanel = preload("res://scripts/ui/chronicle_panel.gd")
+const ChronicleController = preload("res://scripts/app/chronicle_controller.gd")
 const SearchPanel = preload("res://scripts/ui/search_panel.gd")
 const SheetPanel = preload("res://scripts/ui/sheet_panel.gd")
 const StatusBar = preload("res://scripts/ui/status_bar.gd")
@@ -83,6 +87,7 @@ var globe: GlobeView
 var layer_panel: LayerPanel
 var mode_rail: ModeRail
 var rec_legend: RecLegend      # a legenda do modo de mapa Rec, acima dos modos
+var diplomacy_legend: DiplomacyLegend  # a do mapa por relação, no mesmo lugar (os dois modos não ficam ligados juntos)
 var status_bar: StatusBar
 var _dock := {}  # os painéis que o _layout() posiciona: search, sheet, presence
 var _help: AcceptDialog
@@ -94,6 +99,8 @@ var resources := ResourceController.new()
 var generator := GeneratorController.new()
 var production := ProductionController.new()
 var demography := DemographyController.new()
+var diplomacy := DiplomacyController.new()  # as relações entre países: o cartão da ficha e o mapa por relação
+var chronicle := ChronicleController.new()  # a lista dos acontecimentos do mundo
 var rules := RulesController.new()
 var types := TypesController.new()
 var world_files := WorldFiles.new()
@@ -172,6 +179,9 @@ func _ready() -> void:
 	hud.add_child(mode_rail)
 	rec_legend = RecLegend.new()
 	hud.add_child(rec_legend)
+	diplomacy_legend = DiplomacyLegend.new()
+	hud.add_child(diplomacy_legend)
+	diplomacy_legend.minimum_size_changed.connect(func() -> void: _layout.call_deferred())  # outro país, outras linhas: a altura muda
 	status_bar = StatusBar.new()
 	hud.add_child(status_bar)
 	legend = LegendPanel.new()
@@ -260,6 +270,12 @@ func _ready() -> void:
 		if open:
 			resources.set_open(false)
 		production.set_open(open))
+	var chronicle_panel := ChroniclePanel.new()
+	hud.add_child(chronicle_panel)
+	_dock["chronicle"] = chronicle_panel
+	chronicle.navigate = func() -> void: set_tool(ToolPanel.NAVIGATE)
+	chronicle.focus_map = globe.focus
+	tool_panel.chronicle_requested.connect(func() -> void: chronicle.set_open(not chronicle_panel.visible))
 	var territory_panel := TerritoryPanel.new()
 	hud.add_child(territory_panel)
 	_dock["territory"] = territory_panel
@@ -321,12 +337,20 @@ func _ready() -> void:
 	resources.setup(domains, resource_panel, globe.resources, commands, territories)  # depois do editor: usa as camadas dele
 	resources.rec_changed.connect(func(on: bool) -> void:
 		rec_legend.visible = on
-		mode_rail.show_level("recursos" if on else territories.territory_level, territories.subdivisions_view and not on)
+		if on:
+			diplomacy.set_on(false)
+		_mark_mode()
 		_layout())
 	resources.rec_drawn.connect(func() -> void:
 		rec_legend.show_entries(resources.rec_entries, resources.rec_hidden)
 		_layout.call_deferred())
 	rec_legend.shown_changed.connect(resources.set_rec_visible)
+	diplomacy.view_changed.connect(func() -> void:
+		_mark_mode()
+		_layout())
+	diplomacy.setup(domains, territories, diplomacy_legend)
+	diplomacy.note_requested.connect(chronicle.open_draft)
+	chronicle.setup(domains, chronicle_panel, clock)
 	production.setup(domains, settlement_panel, globe.settlements, terrain, territories, clock)  # registra-se no relógio
 	if domains.usable:
 		domains.sheet.city_economy_requested.connect(func(place_id: int) -> void: production.open_city(place_id))
@@ -374,7 +398,8 @@ func _ready() -> void:
 		layer_panel.show_level(level)
 		if not level in TerritoryEditor.HIERARCHY:
 			territories.set_subdivisions_view(false)
-		mode_rail.show_level(level, territories.subdivisions_view))
+			diplomacy.set_on(false)
+		_mark_mode())
 	layer_panel.level_selected.connect(territories.show_level)
 	territories.boundary_tool.preview_changed.connect(func(img) -> void:
 		material.set_political(img if img != null else territories.political_image()))
@@ -391,7 +416,7 @@ func _ready() -> void:
 	rules.setup(domains, rules_panel)
 	world_files.setup(self)
 	if domains.usable:
-		windows.setup(top_hud, domains, search, resources, resource_panel, production, settlement_panel, territories)
+		windows.setup(top_hud, domains, search, resources, resource_panel, production, settlement_panel, territories, chronicle, chronicle_panel)
 		windows.paint_new = _start_territory
 		windows.layout_changed.connect(_layout)
 		domains.refresh_search()
@@ -440,17 +465,18 @@ func _ready() -> void:
 			territories.set_subdivisions_view(false)
 			territories.show_level("pais")
 			resources.set_rec(true)
-			mode_rail.show_level("recursos" if resources.rec else territories.territory_level)
+			_mark_mode()
 			return
 		for i in MapLayers.LAYERS.size():
 			if MapLayers.LAYERS[i]["kind"] == "political":
 				set_layer(i)
 				break
 		resources.set_rec(false)
-		var subs := level == "subdivisoes"  # o mapa político por subdivisões: os países, com o aberto repartido em províncias
-		territories.set_subdivisions_view(subs)
-		territories.show_level("pais" if subs else level)  # o mapa de área sozinho, sem as fronteiras políticas
-		mode_rail.show_level(territories.territory_level, subs))
+		# Dois modos são o mapa dos países pintado de outro jeito: por subdivisões (o aberto repartido em províncias) e por relação.
+		territories.set_subdivisions_view(level == "subdivisoes")
+		territories.show_level("pais" if level in ["subdivisoes", "relacoes"] else level)  # o mapa de área sozinho, sem as fronteiras políticas
+		diplomacy.set_on(level == "relacoes")
+		_mark_mode())
 	tool_panel.tool_selected.connect(set_tool)
 	ruler = Ruler.new(globe.ruler, globe.camera_altitude_km)
 	tool_panel.ruler_toggled.connect(func(on: bool) -> void:
@@ -665,7 +691,7 @@ func _layout() -> void:
 	var top := top_hud.size.y + 4.0
 
 	var left := 0.0
-	for key in ["sheet", "search", "resources", "settlements"]:
+	for key in ["sheet", "search", "resources", "settlements", "chronicle"]:
 		var window: Control = _dock.get(key)
 		if window != null and window.visible:
 			window.position = Vector2(0, top)
@@ -682,6 +708,7 @@ func _layout() -> void:
 	var lift := 0.0
 	var bars: Array = [tool_panel, _dock.get("territory"), tool_panel.edit_bar, _dock.get("region_card"), _dock.get("why_card")]
 	var highest_left := width
+	var highest_right := 0.0
 	var highest_top := bottom
 	for bar in bars:
 		if bar == null or not bar.visible:
@@ -696,6 +723,7 @@ func _layout() -> void:
 			x = clampf(x, minf(left + 8.0, maxf(8.0, width - bar.size.x - 8.0)), maxf(8.0, width - bar.size.x - 8.0))
 		bar.position = Vector2(x, floor_y - bar.size.y - lift)
 		highest_left = minf(highest_left, x)
+		highest_right = maxf(highest_right, x + bar.size.x)
 		highest_top = minf(highest_top, bar.position.y)
 		lift += bar.size.y + 8.0
 
@@ -709,17 +737,28 @@ func _layout() -> void:
 		overlays.size = overlays.get_combined_minimum_size()
 		overlays.position = Vector2(width - overlays.size.x, maxf(top, mode_rail.position.y - overlays.size.y - 6.0))
 		above_rail = overlays.position.y
-	if rec_legend.visible:  # a legenda do Rec, acima dos modos (e das sobreposições, se abertas)
-		rec_legend.size = rec_legend.get_combined_minimum_size()
-		rec_legend.position = Vector2(width - rec_legend.size.x, maxf(top, above_rail - rec_legend.size.y - 6.0))
+	for mode_legend: Control in [rec_legend, diplomacy_legend]:  # a legenda do modo, acima dos modos (e das sobreposições, se abertas)
+		if mode_legend.visible:
+			mode_legend.size = mode_legend.get_combined_minimum_size()
+			var floor_y := above_rail - 6.0
+			if highest_right > width - mode_legend.size.x:
+				floor_y = minf(floor_y, highest_top - 8.0)  # tela estreita: a barra passa por cima dos modos e chega até ela
+			mode_legend.position = Vector2(width - mode_legend.size.x, maxf(top, floor_y - mode_legend.size.y))
 	layer_panel.position = Vector2(left + 12.0, top + 8.0)  # o ponto fixado, em cima do globo
 	var area_bar: Control = _dock.get("area_bar")
 	if area_bar != null:
 		area_bar.position = Vector2(left + 12.0, top + 8.0 + (layer_panel.size.y + 8.0 if layer_panel.visible else 0.0))
 
 
+## Marca na coluna de modos o que o globo está mostrando agora.
+func _mark_mode() -> void:
+	mode_rail.show_level("recursos" if resources.rec else "relacoes" if territories.relations_view else territories.territory_level,
+		territories.subdivisions_view and not resources.rec)
+
+
 ## Uma pintura começou: o mapa mostra o tipo de coisa que se pinta (o político, no nível dele). Depois dá para trocar de camada à vontade.
 func _show_painted_kind(kind: String) -> void:
+	diplomacy.set_on(false)
 	if MapLayers.LAYERS[layer]["kind"] != "political":
 		for i in MapLayers.LAYERS.size():
 			if MapLayers.LAYERS[i]["kind"] == "political":
@@ -735,7 +774,7 @@ func _can_dismiss() -> bool:
 		return false
 	if tool != ToolPanel.NAVIGATE or territories.painting_territory or territories.drafting:
 		return false
-	for key in ["resources", "settlements"]:
+	for key in ["resources", "settlements", "chronicle"]:
 		var panel = _dock.get(key)
 		if panel != null and panel.visible and panel.waiting:
 			return false
@@ -759,6 +798,7 @@ func _open_config(which: String) -> void:
 ## O modo Território: pinta o cadastro aberto na ficha (T ou o botão da barra de cima).
 func _start_territory() -> void:
 	resources.cancel_click()
+	chronicle.cancel_click()
 	if territories.drafting:
 		territories.start_draft()  # volta a pintar o rascunho, do tipo já escolhido
 	elif domains.current() == 0:
@@ -902,7 +942,7 @@ func _restore_session() -> void:
 			var subs: bool = settings.value("map_subdivisions") and level == "pais"
 			territories.set_subdivisions_view(subs)
 			territories.show_level(level)
-			mode_rail.show_level(territories.territory_level, subs)
+			_mark_mode()
 
 
 # --- Casos de uso ---------------------------------------------------------------------------------------------
@@ -912,6 +952,8 @@ func set_layer(index: int) -> void:
 	var selected: Dictionary = MapLayers.LAYERS[index]
 	if resources != null:
 		resources.set_rec(false)  # outro mapa escolhido é outro modo: o Rec sai
+	if selected["kind"] != "political":
+		diplomacy.set_on(false)
 	var t_l := PerfMonitor.start()
 	material.show_layer(selected)
 	PerfMonitor.stop("trocar camada (" + str(selected["file"] if selected.has("file") else selected["kind"]) + ")", t_l)
@@ -939,6 +981,7 @@ func set_tool(op: int) -> void:
 	if op != ToolPanel.NAVIGATE:
 		resources.cancel_click()
 		production.cancel_click()
+		chronicle.cancel_click()
 	if territories.painting_territory:  # escolher uma ferramenta da barra sai do modo pintar território
 		territories.stop_painting()
 	if brush.active:
@@ -1031,6 +1074,7 @@ func _on_clock_changed() -> void:
 	_show_terrain_date()
 	territories.show_date(clock.view_time if clock.viewing else PRESENT)
 	domains.set_time(clock.shown())
+	diplomacy.refresh()  # as relações são as da data mostrada
 	material.set_season(SeasonalTemperature.july_weight(clock.shown()))
 	time_bar.show_clock(clock)
 	if selected_dir != Vector3.ZERO:  # o ponto fixado mostra os dados da data exibida
@@ -1043,6 +1087,8 @@ func select(n: Vector3) -> void:
 		layer_panel.show_selection(ruler.text())
 		return
 	if production.click(n):
+		return
+	if chronicle.click(n):
 		return
 	if resources.click(n, maxf(20.0, globe.camera_altitude_km() * 0.02)):
 		return

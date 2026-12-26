@@ -11,7 +11,7 @@ const BASIC := "basico"
 const GROUPS := [
 	["Começo", [["basico", "Tutorial básico"], ["alto", "O alto da tela"], ["tempo", "Tempo, busca e menu Mundo"], ["mapas", "Modos de mapa"]]],
 	["Menus do cadastro selecionado", [["ficha", "Ficha"], ["governo", "Relações"], ["povo", "Culturas"], ["populacao", "População"], ["pg_territorio", "Território"], ["pg_calendarios", "Calendários do cadastro"]]],
-	["Telas", [["registros", "Lista geral"], ["sobreposicoes", "Sobreposições"]]],
+	["Telas", [["registros", "Lista geral"], ["cronica", "Crônica"], ["sobreposicoes", "Sobreposições"]]],
 	["Ferramentas", [["territorio", "Pincel de território"], ["relevo", "Esculpir relevo"], ["recursos", "Recursos"], ["povoados", "Economia"]]],
 	["Janelas do menu Mundo", [["calendarios", "Calendários do mundo"], ["tipos", "Tipos, campos e vínculos"], ["regras", "Regras"]]],
 ]
@@ -54,13 +54,14 @@ func setup(main, tutorial_overlay, settings) -> void:
 	main._dock["resources"].tutorial_requested.connect(request.bind("recursos"))
 	main._dock["settlements"].tutorial_requested.connect(request.bind("povoados"))
 	main._dock["search"].tutorial_requested.connect(request.bind("registros"))
+	main._dock["chronicle"].tutorial_requested.connect(request.bind("cronica"))
 	main._presence.tutorial_requested.connect(request.bind("sobreposicoes"))
 	main.mode_rail.tutorial_requested.connect(request.bind("mapas"))
 	main._dock["calendar"].tutorial_requested.connect(request.bind("calendarios"))
 	main._dock["types"].tutorial_requested.connect(request.bind("tipos"))
 	main._dock["rules"].tutorial_requested.connect(request.bind("regras"))
 	for pair in [["territorio", main._dock["territory"]], ["relevo", tool_panel.edit_bar], ["recursos", main._dock["resources"]], ["povoados", main._dock["settlements"]],
-			["registros", main._dock["search"]], ["sobreposicoes", main._presence], ["calendarios", main._dock["calendar"]]]:
+			["registros", main._dock["search"]], ["cronica", main._dock["chronicle"]], ["sobreposicoes", main._presence], ["calendarios", main._dock["calendar"]]]:
 		pair[1].visibility_changed.connect(_on_menu.bind(pair[0]))
 	for key in DIALOGS:
 		var dialog: Window = _dialog(key)
@@ -125,6 +126,8 @@ func is_open(key: String) -> bool:
 			return m._dock["settlements"].visible
 		"registros":
 			return m._dock["search"].visible
+		"cronica":
+			return m._dock["chronicle"].visible
 		"sobreposicoes":
 			return m._presence.visible
 		"calendarios":
@@ -159,6 +162,8 @@ func _open(key: String) -> String:
 			m.production.set_open(true)
 		"registros":
 			m._dock["search"].visible = true
+		"cronica":
+			m.chronicle.set_open(true)
 		"sobreposicoes":
 			m.mode_rail._overlays.button_pressed = true
 		"calendarios":

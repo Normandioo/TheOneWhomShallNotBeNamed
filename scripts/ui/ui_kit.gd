@@ -177,6 +177,7 @@ const ICON_COLOR := {
 	"resources": Color("#bd9cf0"), "economy": Color("#e89a58"), "calendar": Color("#8fb6f0"), "area": Color("#6fc6d6"),
 	"politics": Color("#ee8579"), "satellite": Color("#78b4ee"), "relief": Color("#cfa97a"), "climate": Color("#f08c6c"), "ecology": Color("#8ccc72"),
 	"soils": Color("#c99668"), "hydrology": Color("#66bce8"), "geology": Color("#b7a6d8"), "organization": Color("#d9c46a"),
+	"diplomacy": Color("#8fce9c"), "chronicle": Color("#e6d5a3"),
 	"gear": Color("#e0b45c"), "help": Color("#8fce9c"),
 	"world": Color("#78b4ee"), "navigate": Color("#e6d5a3"), "territory": Color("#6fc6d6"), "overlays": Color("#bd9cf0"),
 }

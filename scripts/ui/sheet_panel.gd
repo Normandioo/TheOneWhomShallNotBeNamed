@@ -18,6 +18,8 @@ signal link_added(type: String, other_id: int)
 signal link_removed(link_id: int)
 signal link_search(text: String, dst_kind: String)
 signal open_entity(id: int)
+signal relation_set(other_id: int, type: String, outgoing: bool, t: int)  # a relação deste país com outro passa a ser essa ("" = neutra) a partir de t
+signal relation_noted                                                     # levar a última mudança de relação para a crônica
 signal paint_kind_requested(kind: String, parent_id: int)  # "pintar no mapa": uma região nova deste tipo (parent_id: dentro de quem; 0 = livre)
 signal hierarchy_set(child_id: int, parent_id: int)  # ligar um município a uma província, ou uma província a um país (parent_id 0 = tirar do de cima)
 signal duplicate_requested(copy_links: bool)
@@ -64,6 +66,7 @@ signal city_created(name: String, count: String)  # uma cidade nova no ponto fix
 
 const EntityPicker = preload("res://scripts/ui/entity_picker.gd")
 const DivisionNamePicker = preload("res://scripts/ui/division_name_picker.gd")
+const DiplomacyCard = preload("res://scripts/ui/diplomacy_card.gd")
 const WIDTH := 420
 const CATEGORY_COLORS := {"cultura": Color("#7fb8a8"), "etnia": Color("#e0907f"), "raca": Color("#b5c070"), "religiao": Color("#dfb868"), "idioma": Color("#8fa9e0")}
 const PRESENCE_TYPES := ["cultura_presente", "etnia_presente", "raca_presente", "religiao_presente", "idioma_falado"]
@@ -90,6 +93,9 @@ var _division_row: HBoxContainer  # "Como se chama:" no alto da ficha de uma sub
 var division_picker: Control
 var level_pickers: Array = []     # na ficha do país: como se chamam o 1º e o 2º nível
 var division_detail := Callable()  # (id) -> {name, label, area_km2, color, ok, has_total, total}, ligado pelo DomainHub
+var diplomacy_info := Callable()   # (outro país ou 0) -> {types, t, name, history, can_note}, ligado pelo diplomacy_controller
+var diplomacy_card: DiplomacyCard  # o cartão Diplomacia da ficha de um país (null nas outras)
+var open_relation := 0             # o país cuja relação com este está aberta no cartão
 var open_division := 0             # a linha aberta na lista de subdivisões
 var division_rows := {}            # id -> o botão do nome na lista
 var division_editor := {}          # os controles da linha aberta
@@ -248,6 +254,8 @@ func show_sheet(sheet: Dictionary, link_types: Array, calendars := {}, geo := {}
 	elif int(sheet.id) != current_id():
 		open_division = 0
 		_division_filter = ""
+	if int(sheet.id) != current_id():
+		open_relation = 0
 	var keep := wanted_page
 	if int(sheet.id) == current_id() and _active_tab != "":
 		keep = _active_tab
@@ -283,6 +291,7 @@ func show_sheet(sheet: Dictionary, link_types: Array, calendars := {}, geo := {}
 	_add_tab("Governo")  # nos cadastros sem território político, esta página é a das relações
 	if covered:
 		_build_hierarchy()
+	_build_diplomacy()
 	_build_links()
 	if covered:
 		_add_tab("Povo")
@@ -1225,6 +1234,22 @@ func _composition_row(box: VBoxContainer, entry_name: String, share: float, orig
 		del.tooltip_text = "Tirar este vínculo"
 		del.pressed.connect(func() -> void: link_removed.emit(link_id))
 		row.add_child(del)
+
+
+## As relações de um país com os outros. Abrir uma refaz a ficha com o formulário dela no lugar.
+func _build_diplomacy() -> void:
+	diplomacy_card = null
+	if String(_sheet.kind) != "pais" or not diplomacy_info.is_valid():
+		return
+	diplomacy_card = DiplomacyCard.new(int(_sheet.id), _sheet.diplomacy, diplomacy_info.call(open_relation), open_relation, lookup)
+	diplomacy_card.pair_opened.connect(func(other: int) -> void:
+		open_relation = other
+		_rebuild())
+	diplomacy_card.relation_set.connect(func(other: int, type: String, outgoing: bool, t: int) -> void: relation_set.emit(other, type, outgoing, t))
+	diplomacy_card.history_removed.connect(func(id: int) -> void: link_removed.emit(id))
+	diplomacy_card.note_requested.connect(func() -> void: relation_noted.emit())
+	diplomacy_card.entity_opened.connect(func(id: int) -> void: open_entity.emit(id))
+	_card("Diplomacia").add_child(diplomacy_card)
 
 
 func _build_links() -> void:

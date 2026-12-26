@@ -95,6 +95,8 @@ var _selected_top := 0
 var focus_division := 0      # a subdivisão aberta na lista do país: o destaque do mapa vai para ela
 var _highlighted := 0        # o que o mapa destaca agora
 var subdivisions_view := false  # mapa político por subdivisões: o país selecionado mostra cada província (e município) na sua cor; os outros ficam cinzas
+var relations_view := false     # mapa por relação: cada país na cor da relação dele com o selecionado (quem as dá é o diplomacy_controller)
+var relation_colors := {}       # país -> cor; quem falta leva a da chave 0 (neutro)
 var _live_colors := {}           # cadastro -> cor em prévia (o seletor está aberto; ainda não foi gravada)
 
 
@@ -628,14 +630,14 @@ func area_active() -> bool:
 	return overlay_level != "" and not drafting  # no rascunho o mapa é o do tipo que se pinta: a sobreposição volta depois
 
 
-## O mapa de baixo são os países? Então eles ficam cinzas sob a área sobreposta.
+## O mapa de baixo são os países? Então eles ficam cinzas sob a área sobreposta (menos no mapa por relação, em que a cor deles é o assunto).
 func area_gray() -> bool:
-	return area_active() and territory_level in HIERARCHY and overlay_level != CLAIM
+	return area_active() and territory_level in HIERARCHY and overlay_level != CLAIM and not relations_view
 
 
-## A sobreposição vai em listras, deixando ver a cor de baixo (a reivindicação sobre a soberania).
+## A sobreposição vai em listras, deixando ver a cor de baixo (a reivindicação sobre a soberania; qualquer uma sobre o mapa por relação).
 func area_hatched() -> bool:
-	return area_active() and overlay_level == CLAIM
+	return area_active() and (overlay_level == CLAIM or relations_view)
 
 
 ## A camada da sobreposição, ou null.
@@ -1087,6 +1089,8 @@ func refresh_palette() -> void:
 			rgb = colors[id] if id == _draft_parent or (top == home and kinds[id] == divisions) else _gray_of(colors[id])
 		elif divisions != "":  # as divisões do nível pintado na própria cor; o resto, cinza
 			rgb = colors[id] if kinds[id] == divisions else _gray_of(colors[id])
+		elif relations_view and territory_level in HIERARCHY:
+			rgb = relation_colors.get(top, relation_colors.get(0, rgb))
 		elif focus != 0:
 			rgb = _subdivision_color(id, colors, kinds, parents) if top == focus else _gray_of(rgb)
 		if highlighted != 0 and (id == highlighted or int(parents.get(id, 0)) == highlighted):
@@ -1121,6 +1125,15 @@ func set_subdivisions_view(on: bool) -> void:
 	refresh_palette()
 
 
+## Liga ou desliga o mapa por relação e dá as cores dele ({país: cor}; a chave 0 é a de quem não está na lista). O selecionado não é
+## destacado nesta vista: o destaque apaga os outros países, e a cor deles é o que se quer ler.
+func set_relations_view(on: bool, colors := {}) -> void:
+	relations_view = on
+	relation_colors = colors
+	refresh_selection()
+	refresh_palette()
+
+
 ## O topo da hierarquia de um cadastro: o país de uma província ou município (subindo pelos vínculos); o próprio id para os outros.
 ## parents: o de cima de todos (TerritoryParents), quando se pergunta de muitos; sem ele, vai ao banco.
 func _top(id: int, parents: Variant = null) -> int:
@@ -1145,6 +1158,8 @@ func refresh_selection() -> void:
 	var shown := top
 	if focus_division != 0 and top != 0 and not is_resource(territory_level) and _top(focus_division) == top and _has_area(focus_division):
 		shown = focus_division  # sem área pintada não há o que destacar: o destaque fica no país
+	if relations_view:
+		shown = 0
 	var moved := shown != _highlighted
 	if moved:
 		_highlighted = shown

@@ -156,6 +156,17 @@ func run() -> void:
 	terr.palette_changed.disconnect(keep)
 	ok("pintando província, as divisões se distinguem")
 
+	# Um aviso do relógio no mesmo quadro em que a tela se arruma: o bloco do alto volta ao tamanho do que mostra.
+	main.time_bar.show_message("Marco: um aviso comprido o bastante para ocupar duas linhas do bloco do alto da tela")
+	main._layout()
+	await frames(10)
+	var world: Control = main.tool_panel.world_block
+	if not world.size.is_equal_approx(world.get_combined_minimum_size()) or world.size.y > 200.0:
+		return fail("o bloco do alto ficou esticado: %s, pede %s" % [world.size, world.get_combined_minimum_size()])
+	main.time_bar.show_message("")
+	await frames(3)
+	ok("um aviso do relógio não estica o bloco do alto")
+
 	# Em 1280 × 720 nada do alto, dos modos ou da barra de ferramentas sai da tela nem se sobrepõe.
 	var before: Vector2i = tree.root.size
 	tree.root.size = Vector2i(1280, 720)

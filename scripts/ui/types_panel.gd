@@ -1,5 +1,6 @@
 extends Node
-## Designer de tipos (E2): criar tipos de entidade, campos personalizados (com validação) e tipos de vínculo, sem mudar código.
+## Designer de tipos (E2): criar tipos de entidade, campos personalizados (com validação) e tipos de vínculo, e criar, mudar e apagar as
+## relações entre países (aliado, inimigo…), sem mudar código.
 ## Só mostra e pede: quem cria é o DomainHub (Registry).
 
 const UiKit = preload("res://scripts/ui/ui_kit.gd")
@@ -10,6 +11,8 @@ signal type_requested(label: String)
 signal field_requested(label: String, type: String, unit: String, options: String, min_value: float, max_value: float, kinds: PackedStringArray)
 signal layer_requested(label: String, rgb: int, kinds: PackedStringArray)
 signal relation_requested(out_label: String, in_label: String, src_kind: String, dst_kind: String)
+signal diplomacy_saved(code: String, label: String, in_label: String, rgb: int, in_rgb: int)  # code "" = nova; in_label "" = mão dupla
+signal diplomacy_deleted(code: String)
 
 var _dialog: AcceptDialog
 var _message: Label
@@ -26,6 +29,8 @@ var _rel_out: LineEdit
 var _rel_in: LineEdit
 var _rel_src: OptionButton
 var _rel_dst: OptionButton
+var diplomacy_rows: VBoxContainer  # uma linha por relação entre países
+var diplomacy_new: Array = []      # os controles da relação nova: [nome, cor, nome do outro lado, cor do outro lado, criar]
 var _layer_name: LineEdit
 var _layer_color: ColorPickerButton
 var _layer_checks: VBoxContainer
@@ -100,6 +105,14 @@ func _ready() -> void:
 		r2.add_child(pair[1])
 	_button(box, "Criar vínculo", func() -> void:
 		relation_requested.emit(_rel_out.text, _rel_in.text, _menu_code(_rel_src), _menu_code(_rel_dst)))
+	_title(box, "Relações entre países")
+	var about := Label.new()
+	about.text = "As situações que dois países podem ter, com a cor de cada uma no mapa de relações. Mude o nome ou a cor e aperte Gravar."
+	about.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	box.add_child(about)
+	diplomacy_rows = VBoxContainer.new()
+	box.add_child(diplomacy_rows)
+	diplomacy_new = _diplomacy_row(box, {"code": "", "label": "", "in_label": "", "mutual": false, "rgb": 0x1FA39A, "in_rgb": 0x8FD6CF, "used": 0})
 	_title(box, "Nova camada do mapa")
 	var l1 := HBoxContainer.new()
 	box.add_child(l1)
@@ -114,9 +127,7 @@ func _ready() -> void:
 	box.add_child(shows)
 	_layer_checks = VBoxContainer.new()
 	box.add_child(_layer_checks)
-	_button(box, "Criar camada", func() -> void:
-		var c := _layer_color.color
-		layer_requested.emit(_layer_name.text, (roundi(c.r * 255) << 16) | (roundi(c.g * 255) << 8) | roundi(c.b * 255), _checked(_layer_checks)))
+	_button(box, "Criar camada", func() -> void: layer_requested.emit(_layer_name.text, _rgb(_layer_color), _checked(_layer_checks)))
 	add_child(_dialog)
 	_show_field_extras()
 
@@ -150,12 +161,58 @@ func show_types(types: Array) -> void:
 			m.add_item(String(t.label))
 
 
+## As relações entre países (Registry.DiplomacyTypes): refaz as linhas.
+func show_diplomacy(types: Array) -> void:
+	for c in diplomacy_rows.get_children():
+		diplomacy_rows.remove_child(c)
+		c.queue_free()
+	for t in types:
+		_diplomacy_row(diplomacy_rows, t)
+
+
+## Uma relação: o nome e a cor; na de mão única, também como o outro país a chama e a cor vista de lá. A última linha (code "") cria.
+func _diplomacy_row(parent: Control, t: Dictionary) -> Array:
+	var row := HBoxContainer.new()
+	parent.add_child(row)
+	var label := _line(row, "Nova relação (ex.: Protetorado de)")
+	label.text = t.label
+	var color := _color(row, int(t.rgb))
+	var in_label: LineEdit = null
+	var in_color: ColorPickerButton = null
+	if not t.mutual:
+		in_label = _line(row, "Do outro lado (vazio = igual)")
+		in_label.text = t.in_label
+		in_label.tooltip_text = "Como o outro país chama a mesma relação (\"Suserano de\"). Vazio: os dois lados leem o mesmo nome."
+		in_color = _color(row, int(t.in_rgb))
+	var save := _button(row, "Criar" if t.code == "" else "Gravar", func() -> void:
+		diplomacy_saved.emit(String(t.code), label.text, in_label.text if in_label != null else "", _rgb(color), _rgb(in_color if in_color != null else color)))
+	if t.code != "":
+		var del := _button(row, "✕", func() -> void: diplomacy_deleted.emit(String(t.code)))
+		del.disabled = int(t.used) > 0
+		del.tooltip_text = "Apagar esta relação" if int(t.used) == 0 else "Há países com esta relação (%d registro(s)): mude-os antes de apagar" % int(t.used)
+	return [label, color, in_label, in_color, save]
+
+
+func _color(parent: Control, rgb: int) -> ColorPickerButton:
+	var b := ColorPickerButton.new()
+	b.edit_alpha = false
+	b.color = Color.hex((rgb << 8) | 0xFF)
+	b.custom_minimum_size = Vector2(34, 0)
+	b.tooltip_text = "A cor no mapa de relações"
+	parent.add_child(b)
+	return b
+
+
+static func _rgb(picker: ColorPickerButton) -> int:
+	return picker.color.to_rgba32() >> 8
+
+
 func show_message(text: String) -> void:
 	_message.text = text
 
 
 func clear_inputs() -> void:
-	for e in [_type_name, _field_name, _unit, _min, _max, _rel_out, _rel_in, _layer_name]:
+	for e in [_type_name, _field_name, _unit, _min, _max, _rel_out, _rel_in, _layer_name, diplomacy_new[0], diplomacy_new[2]]:
 		e.text = ""
 	_options.text = ""
 
@@ -206,8 +263,9 @@ func _line(parent: Control, hint: String) -> LineEdit:
 	return e
 
 
-func _button(parent: Control, text: String, on_press: Callable) -> void:
+func _button(parent: Control, text: String, on_press: Callable) -> Button:
 	var b := Button.new()
 	b.text = text
 	b.pressed.connect(on_press)
 	parent.add_child(b)
+	return b

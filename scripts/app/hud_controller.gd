@@ -1,6 +1,6 @@
 extends RefCounted
 ## O alto da tela: monta os números e os avisos do cadastro selecionado, leva cada botão de categoria à janela da esquerda e mantém
-## só uma janela aberta por vez (a ficha, os Registros, os recursos ou os povoados). Não guarda dado do mundo: lê o que o DomainHub releu.
+## só uma janela aberta por vez (a ficha, os Registros, os recursos, os povoados ou a crônica). Não guarda dado do mundo: lê o que o DomainHub releu.
 
 const UiKit = preload("res://scripts/ui/ui_kit.gd")
 const UiIcons = preload("res://scripts/ui/ui_icons.gd")
@@ -25,12 +25,14 @@ var _resource_panel
 var _production
 var _settlement_panel
 var _territories
+var _chronicle
+var _chronicle_panel
 var _summary := ""
 var _data := {}  # {sheet, geo} do selecionado; vazio = nenhum
 var _switching := false
 
 
-func setup(top_hud, hub, search, resources, resource_panel, production, settlement_panel, territories) -> void:
+func setup(top_hud, hub, search, resources, resource_panel, production, settlement_panel, territories, chronicle, chronicle_panel) -> void:
 	_top = top_hud
 	_hub = hub
 	_sheet = hub.sheet
@@ -40,6 +42,8 @@ func setup(top_hud, hub, search, resources, resource_panel, production, settleme
 	_production = production
 	_settlement_panel = settlement_panel
 	_territories = territories
+	_chronicle = chronicle
+	_chronicle_panel = chronicle_panel
 	alerts.add_theme_constant_override("separation", 6)
 	alerts.resized.connect(func() -> void: layout_changed.emit())
 	_top.category_pressed.connect(press)
@@ -57,7 +61,7 @@ func setup(top_hud, hub, search, resources, resource_panel, production, settleme
 	_hub.selection_cleared.connect(func() -> void:
 		_data = {}
 		_show_world())
-	for pair in [["sheet", _sheet], ["search", _search], ["resources", _resource_panel], ["settlements", _settlement_panel]]:
+	for pair in [["sheet", _sheet], ["search", _search], ["resources", _resource_panel], ["settlements", _settlement_panel], ["chronicle", _chronicle_panel]]:
 		pair[1].visibility_changed.connect(_on_window.bind(pair[0], pair[1]))
 	_sheet.page_changed.connect(func(_page: String) -> void: _mark())
 	_show_world()
@@ -93,7 +97,7 @@ func toggle_registry() -> void:
 
 ## Há uma janela aberta à esquerda?
 func window_open() -> bool:
-	return _sheet.visible or _search.visible or _resource_panel.visible or _settlement_panel.visible
+	return _sheet.visible or _search.visible or _resource_panel.visible or _settlement_panel.visible or _chronicle_panel.visible
 
 
 func close_window() -> void:
@@ -101,6 +105,7 @@ func close_window() -> void:
 	_search.visible = false
 	_resources.set_open(false)
 	_production.set_open(false)
+	_chronicle.set_open(false)
 
 
 func _show_page(page: String) -> void:
@@ -121,6 +126,8 @@ func _on_window(which: String, panel: Control) -> void:
 			_resources.set_open(false)
 		if which != "settlements" and _settlement_panel.visible:
 			_production.set_open(false)
+		if which != "chronicle" and _chronicle_panel.visible:
+			_chronicle.set_open(false)
 		_switching = false
 	_mark()
 	layout_changed.emit()
