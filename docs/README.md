@@ -9,9 +9,9 @@
 
 **Pesquisa e registros (resultado de estudos; não mudam com o código):**
 - `calibracao/`: calibração dos mapas do Gleba (JSON, PDF e os scripts que a refazem).
-- `pesquisa-pinceis/`: estudo comparativo dos pincéis de terreno.
-- `coast_proto/`: ensaios de costa e batimetria (gerados por `tools/coast_prototype.py`; o caminho é fixo no script).
-- `interface/`: imagens de referência da interface.
+- `estudos/pinceis/`: estudo comparativo dos pincéis de terreno.
+- `estudos/costa/`: ensaios de costa e batimetria (gerados por `tools/coast_prototype.py`; o caminho é fixo no script).
+- `estudos/interface/`: imagens de referência da interface.
 - `Proposta_Projeto_Evron_RPG.pdf`: a proposta original.
 
 Os scripts de `tools/` e esta pasta se referenciam por caminho; antes de mover qualquer coisa, procure o nome da pasta no código.

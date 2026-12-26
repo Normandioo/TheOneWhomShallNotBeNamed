@@ -1,4 +1,4 @@
-"""Gera as figuras do estudo (docs/pesquisa-pinceis/figuras/*.png) e a tabela de números (resultados.json).
+"""Gera as figuras do estudo (docs/estudos/pinceis/figuras/*.png) e a tabela de números (resultados.json).
 Roda cada método sobre o MESMO terreno-base e o MESMO traço. Leva ~3 minutos (a erosão fluvial é a parte lenta).
 Uso: python figuras.py <pasta_com_matplotlib_se_precisar>
 """

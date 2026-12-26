@@ -81,7 +81,7 @@ story = []
 
 # ---------------------------------------------------------------------------------------------------------------- capa
 story += [Paragraph("Pincéis de terreno realistas", H1),
-          Paragraph("Projeto Evron · estudo comparativo (versão revisada) · 18/11/2026 · todas as imagens foram geradas implementando os métodos (docs/pesquisa-pinceis)", META),
+          Paragraph("Projeto Evron · estudo comparativo (versão revisada) · 18/11/2026 · todas as imagens foram geradas implementando os métodos (docs/estudos/pinceis)", META),
           Paragraph("<b>A pergunta:</b> qual é o melhor método para pincéis de terreno procedurais que pareçam relevo de verdade, e como os métodos se "
                     "diferenciam na imagem?", P),
           Paragraph("<b>Resposta curta.</b> Nenhum ruído sozinho (fBm, cristas, deslocamento) chega perto de uma serra real: falta a "
@@ -365,7 +365,7 @@ story += bullets(["<b>Calibração:</b> o equilíbrio entre soerguimento (U), er
                   "<b>Carimbos:</b> o potencial de carimbos feitos com relevo medido e detalhado não foi avaliado."])
 story += [Paragraph("Fontes", H2),
           Paragraph("Consultei as páginas e os resumos abaixo (não li todos os artigos por inteiro). Os métodos A–I foram implementados por mim para "
-                    "este estudo, em docs/pesquisa-pinceis/metodos.py, e os parâmetros foram escolhidos por tentativa.", SM)]
+                    "este estudo, em docs/estudos/pinceis/metodos.py, e os parâmetros foram escolhidos por tentativa.", SM)]
 refs = [
     ("Musgrave, Kolb, Mace (1989). The synthesis and rendering of eroded fractal terrains. SIGGRAPH.", "https://history.siggraph.org/?p=119354"),
     ("Quilez. Domain warping.", "https://iquilezles.org/articles/warp"),

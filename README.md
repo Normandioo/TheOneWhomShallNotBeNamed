@@ -16,7 +16,8 @@ Dentro do jogo: **F1** ajuda, **F3** monitor de desempenho (grava `perf.csv` em 
 ```
 dotnet build
 godot --headless --path . -s tests/run_suite.gd -- tests/suites/core_suite.gd   # sem os mapas (é o que o CI roda)
-godot --path . -s tests/shot.gd -- <pasta_das_capturas>                         # todas as suítes, com janela e mapas
+powershell -ExecutionPolicy Bypass -File tools\testes.ps1                          # todas as suítes, com os mapas e sem janela à vista
+godot --path . -s tests/shot.gd -- <pasta_das_capturas>                         # as suítes de shot.gd, com janela e capturas
 ```
 
 ## Onde está o quê

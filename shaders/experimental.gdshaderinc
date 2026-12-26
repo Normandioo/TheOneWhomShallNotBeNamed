@@ -162,14 +162,3 @@ vec3 satellite_surface(vec4 texel, vec3 n, vec2 uv, float h, out float detail_m,
 	wet = max(1.0 - solid, river);
 	return color;
 }
-
-// Normal entortada por um deslocamento `d` (mesma unidade de `pos`), pelas derivadas da tela (Mikkelsen 2010).
-vec3 experimental_bump(vec3 N, vec3 pos, float d) {
-	vec3 dpdx = dFdx(pos);
-	vec3 dpdy = dFdy(pos);
-	vec3 r1 = cross(dpdy, N);
-	vec3 r2 = cross(N, dpdx);
-	float det = dot(dpdx, r1);
-	vec3 grad = sign(det) * (dFdx(d) * r1 + dFdy(d) * r2);
-	return normalize(abs(det) * N - grad);
-}
