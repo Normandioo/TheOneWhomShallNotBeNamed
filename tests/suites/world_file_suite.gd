@@ -47,7 +47,7 @@ func run() -> void:
 	var edited_pixel: int = terrain.Size.x * terrain.Size.y - 1
 	terrain.SetH(edited_pixel, 123.5)
 	terrain.SetRiver(edited_pixel, 0.5)
-	if not reg.SaveTerrain(terrain):
+	if not reg.SaveTerrain(terrain, 0):
 		return fail("salvar relevo e rios no banco da origem")
 	reg.SaveTerritory(layer)
 	var why: String = reg.ExportWorld(world, clock)

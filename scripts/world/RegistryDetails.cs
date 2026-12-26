@@ -189,6 +189,43 @@ public partial class Registry
         }));
     }
 
+    // ---- o que há num país ----
+
+    /// O que está dentro do território pintado de um país: {occurrences: ids (um ponto dentro dele; uma área com algum pixel nele),
+    /// goods: os bens que os povoados de dentro produzem ou guardam}. layers: {bem: a camada pintada das áreas dele}.
+    public Dictionary CountryResources(long countryId, Territory countries, Terrain terrain, Dictionary layers)
+    {
+        long CountryAt(double lat, double lon)
+        {
+            var p = Vec.FromLatLon(lat, lon);
+            return countries.OwnerAt(new Vector3((float)p.X, (float)p.Y, (float)p.Z));
+        }
+        var inside = new HashSet<long>();
+        foreach (var r in _db.Rows("select id, lat, lon from resource_occurrence where kind = 'ponto'"))
+            if (CountryAt(Convert.ToDouble(r[1]), Convert.ToDouble(r[2])) == countryId) inside.Add(Convert.ToInt64(r[0]));
+        // Uma passada por camada (não por ocorrência): há mundos com centenas de áreas.
+        var mine = new List<int>();
+        for (int p = 0; p < countries.Size.X * countries.Size.Y; p++)
+            if (countries.Get(p) == countryId) mine.Add(p);
+        foreach (var (_, value) in layers)
+        {
+            var layer = value.As<Territory>();
+            foreach (int p in mine)
+            {
+                int owner = layer.Get(p);
+                if (owner != 0) inside.Add(owner);
+            }
+        }
+        var goods = new HashSet<long>();
+        foreach (var s in Settlements())
+        {
+            if (CountryAt((double)s["lat"], (double)s["lon"]) != countryId) continue;
+            foreach (var r in _db.Rows("select good_id from activity where settlement_id = @0 union select good_id from stock_movement where settlement_id = @0 group by good_id having sum(qty) > 1e-9", (long)s["id"]))
+                goods.Add(Convert.ToInt64(r[0]));
+        }
+        return new Dictionary { ["occurrences"] = inside.OrderBy(x => x).ToArray(), ["goods"] = goods.OrderBy(x => x).ToArray() };
+    }
+
     // ---- relevo mudado depois da geração ----
 
     /// Uma impressão digital do relevo (FNV-1a sobre os bits das altitudes).

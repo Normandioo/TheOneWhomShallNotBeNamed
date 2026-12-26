@@ -54,7 +54,7 @@ func _flat() -> void:
 	var want: Vector3 = globe.world_of(Geo.dir(10, 20), 1.0)
 	if label_at == Vector3.ZERO or Vector2(label_at.x, label_at.y).distance_to(Vector2(want.x, want.y)) > 0.01:
 		return fail("o nome da capital deveria ir para o plano, no mesmo lat/lon: %s × %s" % [label_at, want])
-	var center: Vector2 = globe.camera.cam.unproject_position(globe.world_of(Geo.dir(10, 20)))
+	var center: Vector2 = globe.camera.cam.unproject_position(globe.world_of(Geo.dir(10, 23)))  # longe da cidade: nela, o clique abre a economia
 	hub.deselect()
 	main.select(globe.pick(center))
 	if hub.current() != aren:

@@ -1,6 +1,6 @@
 extends "res://tests/test_suite.gd"
 ## Distribuições pela ficha (aceite A04), sem cena: criar cultura, etnia, idioma e religião; distribuir a população de um país por culturas
-## numa cidade e numa região (área com outra fronteira) pelo formulário "＋ Composição"; as recusas de soma; apagar e desfazer; e tudo
+## numa cidade e numa região (área com outra fronteira) pelo formulário "＋ Distribuição da população"; as recusas de soma; apagar e desfazer; e tudo
 ## continua lá depois de fechar e reabrir o banco. As linhas "ERROR" das recusas são esperadas.
 
 const SearchPanel = preload("res://scripts/ui/search_panel.gd")
@@ -59,7 +59,7 @@ func run() -> void:
 	sheet.show_page("População")
 	await frames(3)
 	await save("composicao_formulario")
-	_button(form, "Criar composição").pressed.emit()
+	_button(form, "Criar distribuição").pressed.emit()
 	await frames(1)
 	var comps = r.CompositionsOf(pais, hub.shown_t)
 	if comps.size() != 1 or comps[0].place != "Valdória" or comps[0].shares.size() != 2 or not comps[0].complete:

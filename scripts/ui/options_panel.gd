@@ -17,7 +17,7 @@ const OPTIONS_NOTE := "Valem para este computador, não para o mundo"
 const RECORDS_NOTE := "Atenção: esta seção altera o mundo aberto"
 const DANGER := Color("#8c2f2a")
 const SHORTCUTS := [["Arrastar", "Girar o globo"], ["Roda do mouse", "Aproximar e afastar"], ["Clique", "Selecionar um país"], ["V", "Navegar"],
-	["T", "Pintar território"], ["R", "Esculpir o relevo"], ["O", "Abrir ou fechar os Registros"], ["Ctrl+F", "Buscar"],
+	["T", "Pintar território"], ["R", "Esculpir o relevo"], ["O", "Abrir ou fechar a Lista geral"], ["Ctrl+F", "Buscar"],
 	["Ctrl+Z / Ctrl+Y", "Desfazer e refazer"], ["Esc", "Fechar a janela, tirar a seleção, abrir as opções"], ["F1", "Atalhos"]]
 
 var tutorial_groups: Array = []  # [[grupo, [[chave, nome]]]], dado por quem monta os tutoriais

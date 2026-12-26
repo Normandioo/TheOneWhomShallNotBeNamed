@@ -86,6 +86,8 @@ var claiming := false            # start_painting de um país pinta a reivindica
 var splitting := false          # o traço do pincel de fronteira DIVIDE: o lado que sai vira um cadastro novo do mesmo tipo
 var _split_copy := 0             # o cadastro novo da divisão em andamento (registro dos cadastros aberto até o traço ser aplicado)
 var overlay_level := ""         # a área ("cultura", "etnia"...) sobreposta ao mapa que está na tela (a caixa das sobreposições); "" = nenhuma
+const PRESENT := 9223372036854775807  # Registry.Forever
+var shown_date := PRESENT    # a data das camadas na memória (Main.show_date troca ao consultar)
 var previewing := false      # a prévia de uma geração está na tela: o mapa de verdade não é reenviado por cima
 var _preview_colors: Array = []
 var _force_upload := false     # a próxima imagem política vai à GPU mesmo sem edição (trocou o que está composto)
@@ -542,11 +544,29 @@ func layer(level: String):
 	var made = layer_factory.call()
 	made.IsResource = is_resource(level) or DATA_LEVELS.has(level)  # os donos não são cadastros (TouchesOwner não os confunde com países)
 	_adopt(level, made)
-	if level == "bioma" and not registry.HasTerritoryLevel("bioma"):
+	if level == "bioma" and not registry.HasTerritoryAt("bioma", shown_date):
 		_fill_biomes(made)
 	if level == "lago":
 		made.UseAsLakeEdits()
 	return levels[level]
+
+
+## Põe nas camadas abertas o território da data t (PRESENT = o presente gravado). Antes de sair do presente, grava o pendente. A
+## versão de cada camada lida conta como gravada: consultar não grava nada.
+func show_date(t: int) -> void:
+	if not hub.usable or t == shown_date:
+		return
+	if shown_date == PRESENT:
+		flush()
+	shown_date = t
+	for level in levels:
+		var l = levels[level]
+		if not registry.LoadTerritoryLevelAt(level, l, t) or (level == "bioma" and not registry.HasTerritoryAt("bioma", t)):
+			l.Clear()
+			if level == "bioma":
+				_fill_biomes(l)
+		_territory_seen[level] = l.Version
+		_territory_saved[level] = l.Version
 
 
 ## A primeira vez, a camada dos biomas é a do Gleba. Não é gravada até ser editada (reler a imagem dá o mesmo).
@@ -562,7 +582,7 @@ func _fill_biomes(biomes) -> void:
 func _adopt(level: String, t) -> void:
 	levels[level] = t
 	if hub.usable:
-		registry.LoadTerritoryLevel(level, t)
+		registry.LoadTerritoryLevelAt(level, t, shown_date)
 		if not is_resource(level):
 			registry.UseTerritory(level, t)  # o nó "área" das regras lê a área pintada
 	_territory_seen[level] = t.Version
@@ -1176,6 +1196,8 @@ func save_if_due() -> void:
 func save() -> bool:
 	if not hub.usable:
 		return false
+	if shown_date != PRESENT:  # em consulta as camadas são do passado: nada a gravar
+		return true
 	var pending := {}
 	for level in levels:
 		if levels[level].Version != _territory_saved[level]:

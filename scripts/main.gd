@@ -49,6 +49,7 @@ const GeneratorController = preload("res://scripts/app/generator_controller.gd")
 const WhyCard = preload("res://scripts/ui/why_card.gd")
 const SettlementPanel = preload("res://scripts/ui/settlement_panel.gd")
 const ProductionController = preload("res://scripts/app/production_controller.gd")
+const DemographyController = preload("res://scripts/app/demography_controller.gd")
 const RulesController = preload("res://scripts/app/rules_controller.gd")
 const TypesController = preload("res://scripts/app/types_controller.gd")
 const WorldFiles = preload("res://scripts/app/world_files.gd")
@@ -68,6 +69,8 @@ const UiKit = preload("res://scripts/ui/ui_kit.gd")
 
 ## Banco dos cadastros de domínio (país, cultura, etnia...). Os testes com cena usam ":memory:" para não tocar no do usuário.
 var _terrain_loaded := false
+const PRESENT := 9223372036854775807  # Registry.Forever: o relevo do presente
+var _terrain_shown := PRESENT  # a data do relevo na memória (consultar troca; o presente volta ao sair)
 var domains_db := "user://evron_world.db"
 
 var terrain: Terrain
@@ -90,6 +93,7 @@ var territories: TerritoryEditor      # pintar território, camadas, paleta e se
 var resources := ResourceController.new()
 var generator := GeneratorController.new()
 var production := ProductionController.new()
+var demography := DemographyController.new()
 var rules := RulesController.new()
 var types := TypesController.new()
 var world_files := WorldFiles.new()
@@ -114,6 +118,7 @@ var _since_save := 0.0
 
 var layer := 0                    # índice em MapLayers.LAYERS
 var tool := ToolPanel.NAVIGATE    # -1 navegar; senão TerrainBrush.Op
+var _pin_at := Vector3.ZERO     # onde o marcador está desenhado
 var selected_dir := Vector3.ZERO  # ponto fixado pelo clique (ZERO = nenhum)
 var brush_preview := Vector4.ZERO # o que foi para o parâmetro global "brush" (fora do editor não dá para lê-lo)
 var ruler: Ruler  # a régua de distâncias (botão Medir)
@@ -250,6 +255,7 @@ func _ready() -> void:
 	production.focus_map = globe.focus
 	production.create_good = resources.create_good
 	resources.clock = clock
+	resources.terrain = terrain
 	tool_panel.settlements_toggled.connect(func(open: bool) -> void:
 		if open:
 			resources.set_open(false)
@@ -322,7 +328,15 @@ func _ready() -> void:
 		_layout.call_deferred())
 	rec_legend.shown_changed.connect(resources.set_rec_visible)
 	production.setup(domains, settlement_panel, globe.settlements, terrain, territories, clock)  # registra-se no relógio
+	if domains.usable:
+		domains.sheet.city_economy_requested.connect(func(place_id: int) -> void: production.open_city(place_id))
 	production.month_processed.connect(func(_end: int) -> void: resources.refresh())  # a reserva mostrada mudou
+	demography.setup(domains, territories, clock)  # depois da produção: o mês come o que já estava no estoque
+	production.demography = demography
+	demography.month_processed.connect(func(_end: int) -> void:
+		domains.refresh_sheet()
+		production.refresh())
+	commands.applied.connect(func(_cmd: Object) -> void: production.refresh())  # desfazer um parâmetro da demografia relê a tela
 	clock.state_changed.connect(production.refresh)  # o estoque é o da data mostrada: entrar e sair da consulta o muda
 	if domains.usable:
 		generator.setup(resources, resource_panel.generator, terrain)
@@ -394,6 +408,10 @@ func _ready() -> void:
 	if not temperature.is_empty():
 		seasonal = SeasonalTemperature.new(temperature)
 		_use_model(SeasonalTemperature.NAME, SeasonalTemperature.VERSION)
+	_use_model(DemographyController.NAME, DemographyController.VERSION)  # a semente e a versão vão para o salvamento (repetir cálculos)
+	clock.advancing.connect(func() -> void:  # as edições pendentes são da data de agora, não da próxima
+		save_terrain()
+		territories.save())
 	clock.state_changed.connect(_on_clock_changed)
 	clock.time_changed.connect(_on_clock_changed)
 	time_bar.play_toggled.connect(func() -> void:
@@ -497,6 +515,7 @@ func _exit_tree() -> void:
 func _process(delta: float) -> void:
 	clock.tick(delta)
 	domains.tick()
+	_update_pin()
 	globe.update(delta)
 	territories.boundary_tool.update_zoom(globe.camera_altitude_km())
 	status_bar.show_camera_altitude(globe.camera_altitude_km())
@@ -591,7 +610,7 @@ func _unhandled_input(e: InputEvent) -> void:
 	# No modo pintar território, o botão esquerdo pinta (a câmera só gira com o direito), como no pincel de terreno.
 	if territories.painting_territory:
 		if e is InputEventMouseButton and e.button_index == MOUSE_BUTTON_LEFT:
-			if e.pressed:
+			if e.pressed and not refuse_map_edit():
 				var n := globe.pick(e.position)
 				if territories.territory_mode == "fronteira":
 					territories.draft_anchor(n)
@@ -609,7 +628,7 @@ func _unhandled_input(e: InputEvent) -> void:
 	# Com um pincel ativo, o botão esquerdo pinta (a câmera só gira com o direito).
 	if tool != ToolPanel.NAVIGATE and e is InputEventMouseButton and e.button_index == MOUSE_BUTTON_LEFT:
 		var n := globe.pick(e.position)
-		if e.pressed and n != Vector3.ZERO:
+		if e.pressed and n != Vector3.ZERO and not refuse_map_edit():
 			brush.begin(n)
 		elif not e.pressed and brush.active:
 			brush.end()
@@ -933,6 +952,8 @@ func set_tool(op: int) -> void:
 
 
 func undo() -> void:
+	if refuse_map_edit():
+		return
 	if brush.active:
 		brush.end()
 	territories.territory_end()
@@ -940,6 +961,8 @@ func undo() -> void:
 
 
 func redo() -> void:
+	if refuse_map_edit():
+		return
 	territories.territory_end()
 	commands.redo()
 
@@ -953,7 +976,25 @@ func save_terrain(finish_stroke := false) -> bool:
 		brush.end()
 	if not _terrain_loaded:
 		return not terrain.HasEdits
-	return domains.registry.SaveTerrain(terrain)
+	return domains.registry.SaveTerrain(terrain, clock.now)  # só se edita no presente: a data é a de agora
+
+
+## Consultar uma data põe na memória o relevo daquela data; voltar ao presente o devolve. Antes de sair do presente, grava o pendente.
+func _show_terrain_date() -> void:
+	var want: int = clock.view_time if clock.viewing else PRESENT
+	if want == _terrain_shown or not _terrain_loaded:
+		return
+	if _terrain_shown == PRESENT:
+		save_terrain(true)
+	domains.registry.ShowTerrainAt(terrain, want)
+	_terrain_shown = want
+
+
+## Em consulta o mapa não se edita (mudar o passado é outra linha do tempo): avisa e devolve true.
+func refuse_map_edit() -> bool:
+	if clock.viewing:
+		time_bar.show_message("Consultando o passado: o mapa não se edita. Volte ao presente para editar ou desfazer.")
+	return clock.viewing
 
 
 ## Por que o relevo não pôde ser gravado (para as mensagens de exportar e importar).
@@ -985,6 +1026,10 @@ func _use_model(model_name: String, version: int) -> void:
 
 
 func _on_clock_changed() -> void:
+	if domains.usable:
+		domains.registry.MapNow = clock.now  # o território grava na data do presente
+	_show_terrain_date()
+	territories.show_date(clock.view_time if clock.viewing else PRESENT)
 	domains.set_time(clock.shown())
 	material.set_season(SeasonalTemperature.july_weight(clock.shown()))
 	time_bar.show_clock(clock)
@@ -1003,10 +1048,27 @@ func select(n: Vector3) -> void:
 		return
 	if domains.place_click(n):
 		return
+	# Clicar numa cidade abre a economia dela (menos quando a ficha está escolhendo um ponto para criar algo).
+	if not (domains.usable and domains.sheet.wants_pin()) and production.open_at(n, maxf(6.0, globe.camera_altitude_km() * 0.008)):
+		return
 	selected_dir = n
 	domains.set_fixed_point(n)
 	domains.pick(n, maxf(40.0, globe.camera_altitude_km() * 0.05))  # o clique em uma presença abre o cadastro (tolerância cresce com a altura)
 	layer_panel.show_selection("Ponto fixado:\n" + describe(n) if n != Vector3.ZERO else "Clique para fixar um ponto.")
+
+
+## O marcador de onde uma cidade (ou um lugar) vai ser criada: o ponto marcado na Economia, ou o ponto fixado enquanto a ficha
+## mostra um formulário que cria nele.
+func _update_pin() -> void:
+	var at: Vector3 = production.pending_dir
+	if at == Vector3.ZERO and domains.usable and domains.sheet.wants_pin():
+		at = domains.fixed_dir
+	if at == _pin_at:
+		return
+	_pin_at = at
+	var ll := EvronGeo.lat_lon(at) if at != Vector3.ZERO else Vector2.ZERO
+	globe.pin.show_items([] if at == Vector3.ZERO else [{"place_id": 0, "lat": ll.x, "lon": ll.y, "radius_km": 0.0,
+		"color": Color(1.0, 0.9, 0.25), "label": "◉ Vai ser criado aqui", "font_size": 52}])
 
 
 ## Texto do ponto n: coordenadas, altitude e se é terra ou mar.

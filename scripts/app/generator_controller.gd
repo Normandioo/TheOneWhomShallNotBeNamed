@@ -41,7 +41,7 @@ func setup(resource_controller, generator_panel, world_terrain) -> void:
 	panel.stability_requested.connect(stability)
 	panel.golden_requested.connect(func(rule: String, final_test: bool) -> void:
 		var text := compare(resources.type_id, rule, final_test)
-		panel.show_review_result(text if text != "" else "Ainda não há gabarito deste recurso: faça uma avaliação às cegas."))
+		panel.show_review_result(text if text != "" else "Você ainda não julgou este recurso: use Avaliar sem saber a origem."))
 	resources.panel.profile_requested.connect(add_profile)
 	resources.panel.preview_all_requested.connect(preview_all)
 	resources.panel.apply_all_requested.connect(apply)

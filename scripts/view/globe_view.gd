@@ -23,6 +23,7 @@ var places: PlaceLayer  # as presenças dos cadastros (discos e rótulos) sobre 
 var resources: PlaceLayer  # as ocorrências de recursos, numa camada própria
 var settlements: PlaceLayer  # os povoados da produção
 var ruler: PlaceLayer  # a linha da régua
+var pin: PlaceLayer    # o ponto onde uma cidade ou um lugar vai ser criado
 var _globe: MeshInstance3D
 var flat := false  # mapa plano (set_flat)
 var _material: ShaderMaterial
@@ -71,6 +72,9 @@ func _ready() -> void:
 	ruler = PlaceLayer.new()
 	ruler.radius = RADIUS
 	viewport.add_child(ruler)
+	pin = PlaceLayer.new()
+	pin.radius = RADIUS
+	viewport.add_child(pin)
 
 	camera = GlobeCamera.new()
 	camera.radius = RADIUS
@@ -123,7 +127,7 @@ func set_flat(on: bool) -> void:
 	_material.set_shader_parameter("flat_map", 1.0 if on else 0.0)
 	tiles.visible = not on
 	PlaceLayer.flat = on
-	for layer in [places, resources, settlements]:
+	for layer in [places, resources, settlements, pin]:
 		layer.redraw()
 	camera.flat = on
 	camera.snap()

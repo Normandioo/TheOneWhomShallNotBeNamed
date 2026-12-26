@@ -14,12 +14,12 @@ signal clear_pressed
 ## [chave, nome, ícone, dica]
 const CATEGORIES := [
 	["ficha", "Ficha", "file", "Nome, resumo, etiquetas e informações"],
-	["governo", "Governo", "government", "Hierarquia e vínculos"],
-	["povo", "Povo", "people", "Culturas, etnias, religiões, idiomas e raças"],
+	["governo", "Relações", "government", "Hierarquia e vínculos"],
+	["povo", "Culturas", "people", "Culturas, etnias, religiões, idiomas e raças"],
 	["populacao", "População", "population", "Total e cidades"],
 	["territorio", "Território", "border", "Território, subdivisões e lugares · T pinta direto"],
 	["recursos", "Recursos", "resources", "Catálogo de recursos e ocorrências no mapa"],
-	["economia", "Economia", "economy", "Povoados: trabalhadores, atividades, estoques e receitas"],
+	["economia", "Economia", "economy", "Cidades: trabalhadores, atividades econômicas, produção e estoques"],
 	["calendarios", "Calendários", "calendar", "Calendários em uso"],
 ]
 const WIDE := 90.0
