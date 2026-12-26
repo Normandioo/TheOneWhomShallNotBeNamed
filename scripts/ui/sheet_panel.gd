@@ -30,7 +30,7 @@ signal calendar_use_removed(use_id: int)
 signal place_focus_requested(place_id: int)
 signal place_edited(place_id: int, name: String, kind: String, radius_km: float)  # o mesmo lugar muda em todas as fichas que o usam
 signal place_duplicated(place_id: int)  # uma cópia do lugar no mesmo ponto, ligada a esta ficha com a mesma função
-signal place_removed(place_id: int)     # remover o lugar de vez (com as presenças, estimativas e composições nele)
+signal place_removed(place_id: int)     # remover o lugar de vez (com as presenças, estimativas e distribuições nele)
 signal place_move_requested(place_id: int)  # o próximo clique no globo leva o lugar (e a área dele) para lá
 
 signal territory_paint_requested                              # entrar no modo pintar território para este país
@@ -59,6 +59,7 @@ signal division_total_set(id: int, text: String)              # "" tira o total
 signal division_delete_requested(id: int)
 signal division_view_requested(id: int)                       # leva o mapa até ela
 signal division_back_requested(id: int)                       # da ficha completa, de volta à lista do país
+signal city_economy_requested(place_id: int)  # abrir a economia da cidade
 signal city_created(name: String, count: String)  # uma cidade nova no ponto fixado, já com habitantes
 
 const EntityPicker = preload("res://scripts/ui/entity_picker.gd")
@@ -130,11 +131,12 @@ var _link_candidates: OptionButton
 var _calendars := {}       # o que o hub mandou: universal, uses, choices
 var _geo := {}             # lugares e datas para as seções de mapa e população (do hub)
 var _fixed_label: Label
+var _pin_forms: Array = []  # os formulários que criam no ponto fixado: com um deles à vista, o globo marca o ponto
 var _create_place_btn: Button
 var _geo_message: Label
 var _territory_msg: Label
 var _place_pickers: Array = []  # os menus de lugar da ficha (a busca de um atualiza todos)
-var composition_form: VBoxContainer = null  # o formulário "＋ Composição" (os testes o preenchem)
+var composition_form: VBoxContainer = null  # o formulário "＋ Distribuição da população" (os testes o preenchem)
 var _universal_label: Label
 var _date_labels := {}     # id do uso -> Label com a data local
 
@@ -345,9 +347,12 @@ func _show_banner(sheet: Dictionary, territory: Dictionary) -> void:
 			caption.hide()  # com o botão de voltar, o menu fala por si na linha estreita
 
 
+const TAB_NAME := {"Governo": "Relações", "Povo": "Culturas"}
+
+
 func _add_tab(label: String) -> void:
 	var button := Button.new()
-	button.text = label
+	button.text = TAB_NAME.get(label, label)
 	button.toggle_mode = true
 	button.clip_text = true  # cinco abas cabem nos 420 px do painel
 	button.add_theme_font_size_override("font_size", 11)
@@ -380,9 +385,9 @@ func _select_tab(label: String) -> void:
 	_sync_focus()
 
 
-## O nome da página como o cabeçalho a mostra: nos cadastros sem hierarquia, "Governo" é a página das relações.
+## O nome da página como a janela o mostra (as chaves internas continuam as de antes).
 func page_title(label: String) -> String:
-	return "Relações" if label == "Governo" and not String(_sheet.get("kind", "")) in ["pais", "provincia", "municipio"] else label
+	return TAB_NAME.get(label, label)
 
 
 func active_page() -> String:
@@ -418,6 +423,11 @@ func show_calendar_dates(universal: String, texts: Dictionary) -> void:
 	for use_id in texts:
 		if _date_labels.has(use_id):
 			_date_labels[use_id].text = texts[use_id]
+
+
+## Há um formulário que cria no ponto fixado à vista? (o globo então marca o ponto)
+func wants_pin() -> bool:
+	return _pin_forms.any(func(f): return is_instance_valid(f) and f.is_visible_in_tree())
 
 
 ## O ponto fixado no mapa mudou: o texto e se dá para criar um lugar nele. Não refaz a ficha.
@@ -1460,6 +1470,7 @@ func _build_places() -> void:
 
 	# 2. Criar um lugar no ponto fixado no globo.
 	var created: VBoxContainer = add_form.call("＋ No ponto fixado", "Cria um lugar onde você clicou no globo.")
+	_pin_forms.append(created)
 	_fixed_label = Label.new()
 	_fixed_label.text = _geo.fixed_text
 	_fixed_label.add_theme_font_size_override("font_size", 13)
@@ -1534,7 +1545,7 @@ func _place_editor(p: Dictionary) -> HFlowContainer:
 	form.add_child(copy)
 	var remove := Button.new()
 	remove.text = "Excluir lugar"
-	remove.tooltip_text = "Remove o lugar de todas as fichas, com as estimativas e composições nele (Ctrl+Z desfaz)"
+	remove.tooltip_text = "Remove o lugar de todas as fichas, com as estimativas e distribuições nele (Ctrl+Z desfaz)"
 	remove.pressed.connect(func() -> void: place_removed.emit(int(p.place_id)))
 	form.add_child(remove)
 	return form
@@ -1593,6 +1604,16 @@ func _build_population() -> void:
 		var num := Label.new()
 		num.text = fmt.call(e.low)
 		row.add_child(num)
+		var economy := Button.new()
+		economy.text = "Economia"
+		economy.tooltip_text = "Abrir o que esta cidade produz"
+		economy.pressed.connect(func() -> void: city_economy_requested.emit(int(e.place_id)))
+		row.add_child(economy)
+		var move := Button.new()
+		move.text = "Mover"
+		move.tooltip_text = "O próximo clique no globo leva a cidade (e a economia dela) para lá. Esc cancela; Ctrl+Z desfaz."
+		move.pressed.connect(func() -> void: place_move_requested.emit(int(e.place_id)))
+		row.add_child(move)
 		var del := Button.new()
 		del.text = "✕"
 		del.flat = true
@@ -1618,7 +1639,7 @@ func _build_population() -> void:
 		var drop := Button.new()
 		drop.text = "✕"
 		drop.flat = true
-		drop.tooltip_text = "Apagar esta composição (desfaz com Ctrl+Z)"
+		drop.tooltip_text = "Apagar esta distribuição (desfaz com Ctrl+Z)"
 		drop.pressed.connect(func() -> void: distribution_removed.emit(int(c.id)))
 		head_row.add_child(drop)
 		for s in c.shares:
@@ -1647,11 +1668,14 @@ func _build_population() -> void:
 	var fresh := VBoxContainer.new()
 	fresh.visible = place.get_item_metadata(place.selected) == -1
 	box.add_child(fresh)
+	_pin_forms.append(fresh)
 	var new_name := LineEdit.new()
 	new_name.placeholder_text = "nome da cidade nova"
 	fresh.add_child(new_name)
 	var where := _note(_geo.fixed_text if _geo.has_fixed else "Clique no globo para fixar onde fica a cidade.")
 	fresh.add_child(where)
+	if _geo.has_fixed:
+		where.text += "\nO marcador no globo mostra o lugar: clique em outro ponto para movê-lo."
 	place.item_selected.connect(func(i: int) -> void: fresh.visible = place.get_item_metadata(i) == -1)
 	var add := HBoxContainer.new()
 	add.add_theme_constant_override("separation", 8)
@@ -1680,11 +1704,11 @@ func _build_population() -> void:
 	_composition_form(box)
 
 
-## "＋ Composição": em que lugar (cidade ou região), por qual dimensão, se as categorias são exclusivas e se a lista é completa, e as
+## "＋ Distribuição da população": em que lugar (cidade ou região), por qual dimensão, se as categorias são exclusivas e se a lista é completa, e as
 ## categorias com o percentual de cada uma. Vale para a data mostrada; o hub confere as somas e grava.
 func _composition_form(box: VBoxContainer) -> void:
 	var toggle := Button.new()
-	toggle.text = "＋ Composição"
+	toggle.text = "＋ Distribuição da população"
 	toggle.toggle_mode = true
 	toggle.tooltip_text = "Quanto da população desta ficha, num lugar, é de cada raça, etnia, cultura, religião ou idioma"
 	box.add_child(toggle)
@@ -1702,13 +1726,13 @@ func _composition_form(box: VBoxContainer) -> void:
 	form.add_child(flags)
 	flags.add_child(dim)
 	var exclusive := CheckBox.new()
-	exclusive.text = "Exclusivas"
+	exclusive.text = "Cada pessoa conta em uma só"
 	exclusive.button_pressed = true
 	exclusive.tooltip_text = "Cada pessoa está em uma só categoria (desligado: falantes de vários idiomas contam em cada um)"
 	flags.add_child(exclusive)
 	var complete := CheckBox.new()
 	complete.text = "Lista completa"
-	complete.tooltip_text = "A lista traz todas as categorias; exclusiva e completa precisa somar 100%"
+	complete.tooltip_text = "A lista traz todas as categorias; completa e com uma por pessoa precisa somar 100%"
 	flags.add_child(complete)
 	var rows := VBoxContainer.new()
 	form.add_child(rows)
@@ -1749,7 +1773,7 @@ func _composition_form(box: VBoxContainer) -> void:
 	more.pressed.connect(add_row)
 	actions.add_child(more)
 	var go := Button.new()
-	go.text = "Criar composição"
+	go.text = "Criar distribuição"
 	go.tooltip_text = "Vale para a data mostrada pelo relógio"
 	go.pressed.connect(func() -> void:
 		var ids: Array = []

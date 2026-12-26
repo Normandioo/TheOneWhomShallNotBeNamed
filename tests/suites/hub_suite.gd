@@ -522,7 +522,7 @@ func _map_and_population(pais: int) -> void:
 	ok("a ficha mostra a composição (60% ≈ 720–900 pessoas, 10% desconhecido, lista incompleta) e estimativas sem inventar número")
 
 	if main != null:  # com a cena: o clique de verdade no Main fixa o ponto e consulta o mapa
-		main.select(EvronGeo.dir(10.0, 20.0))
-		if not hub.fixed_dir.is_equal_approx(EvronGeo.dir(10.0, 20.0)):
+		main.select(EvronGeo.dir(-35.0, -150.0))  # longe de qualquer cidade (nela, o clique abre a economia)
+		if not hub.fixed_dir.is_equal_approx(EvronGeo.dir(-35.0, -150.0)):
 			return fail("Main.select deveria fixar o ponto nos cadastros")
 		ok("Main.select fixa o ponto para os cadastros e consulta o mapa")

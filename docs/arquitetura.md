@@ -186,7 +186,7 @@ mouse --> Main._unhandled_input --> GlobeView.handle_input --> câmera; surface_
   volta o mesmo. O hub faz isso em `record(título, f)`: toda gravação da ficha passa por ele. Excluir um país ou uma subdivisão leva a pintura apagada no mesmo comando (`Batch`),
   e os comandos antigos que pintam esse cadastro ficam na pilha (só se chega a eles depois de desfazer a exclusão). Depois de desfazer ou refazer, o hub reabre o cadastro do
   comando (`set_meta("entity")`) ou fecha a ficha se ele não existe mais. Fora do registro ainda: tipos e campos (designer), regras, calendários, cor do país, o país criado pelo
-  rascunho de pintura e os povoados; as linhas do pincel de fronteira de um cadastro excluído não voltam com o desfazer.
+  rascunho de pintura e a economia das cidades; as linhas do pincel de fronteira de um cadastro excluído não voltam com o desfazer.
 - **Ainda não feito:** mudança de nome **com data** na interface (`RenameAt` existe no núcleo; falta o seletor de data); a "visão composta" completa da ficha antiga (hoje: criar a sociedade e navegar pelas relações, sem abas lado a lado); escolher registros existentes ao criar a sociedade; fontes e `property_version` para o restante dos campos; importação. Duas migrações paralelas em ramos diferentes precisam ser renumeradas ao integrar.
 
 ### Calendários locais (etapa 3)
@@ -337,21 +337,24 @@ e o raciocínio de cada método estão em `docs/alternativas-fronteiras.md`.
   exploração (etapa 3 em diante); percurso (linha) e referência a uma região; ver vários recursos ao mesmo tempo; abrir uma
   ocorrência a partir de uma ficha.
 
-## Produção (etapa 3, primeira cadeia; migração 20)
+## Produção por perfis
 
 - Contratos de tempo, estoque e reserva: `docs/recursos/contratos.md`.
-- **Banco:** `settlement` (povoado: lugar, trabalhadores, alcance), `recipe` + `recipe_input` (extração de uma ocorrência ao alcance
-  ou fabricação com insumos; trabalho em pessoas-dia), `activity` (receita + pessoas + ordem), `stock_movement` (o histórico do
-  estoque), `production_run` (os meses feitos) e `production_result` (o que cada atividade fez e por quê). `resource_occurrence.reserve`
-  é a quantidade do autor; sem ela a ocorrência é narrativa.
-- **Cálculo** (`RegistryProduction.RunMonth`): ciclos = o menor entre trabalho, insumos e reserva ao alcance; consome e produz na
-  mesma transação em que registra o mês.
-- **Tela:** botão "Povoados" (`ui/settlement_panel.gd` + `app/production_controller.gd`, que também é o módulo do relógio): lista,
-  povoado com as abas Atividades, Estoque e Editar, e a tela de Receitas. A quantidade de cada ocorrência é dada no painel Recursos,
-  aba No mapa. Um painel lateral por vez.
+- **Toda cidade tem economia** (`CityEconomyMigration`): `settlement` é a linha da economia de cada cidade (trabalhadores, alcance), criada
+  sozinha por `SyncCityEconomies` (fora do desfazer). Os trabalhadores seguem a % do mundo (`economy_setting`), a % da cidade (`work_pct`)
+  ou um número digitado (`work_manual`). Fome e “lugar solto” só contam cidades com algo do autor ou histórico.
+- **Banco:** `settlement`, `resource_type.per_person` e `.renewable`, `profile` +
+  `profile_good` + `settlement_profile`, `activity` (bem + pessoas; `profile_id` nulo = posta à mão), `stock_movement` (o histórico do
+  estoque), `production_run` (os meses feitos) e `production_result` (o que cada atividade fez e por quê).
+  `resource_occurrence.reserve` é a quantidade do autor.
+- **Cálculo:** `RegistryProfiles.Distribute` reparte a gente entre os bens possíveis; `RegistryProduction.RunMonth` produz pessoas ×
+  `per_person`, limitado pela reserva só no que não se renova, na mesma transação em que registra o mês.
+- **Receitas:** saíram na migração `NoRecipesMigration`, que converte perfis e atividades para bens.
+- **Tela:** botão "Economia" (`ui/settlement_panel.gd` + `app/production_controller.gd`, que também é o módulo do relógio): lista das
+  cidades (também se abre pela ficha do país e pelo clique na cidade no globo), a cidade numa página só, produzir um bem à mão, perfis e aplicar em lote, totais por país e demografia. A quantidade de cada
+  ocorrência, a produção por pessoa e o renovável se definem no painel Recursos.
 - **Migração 21** (`RegistryDetails.cs`): categorias e unidades; detalhes, validade e política das ocorrências; quem conhece; direitos;
-  divisão por país; capacidades (`capability`, `settlement_capability`); requisitos (`recipe_requirement`); insumos alternativos
-  (`recipe_input.alt_group`); renovação (`occurrence_state`); o relevo de cada geração (`resource_generation.terrain_hash`).
+  divisão por país; renovação (`occurrence_state`); o relevo de cada geração (`resource_generation.terrain_hash`).
 - **Cópia antes de migrar:** ao abrir um mundo de versão anterior, `Registry.Open` grava `<banco>.antes-v<N>` antes de mudar o esquema.
 - **Ainda não feito:** os itens do fim da seção "Tempo e produção" dos contratos; proteção por campo; percurso e referência a região;
   efeitos declarativos de recursos fictícios; cálculo em segundo plano.
@@ -507,7 +510,7 @@ godot --path . -s tests/shot.gd -- <pasta_das_capturas>                         
   círculo de alcance. Sem migração entre cidades nem faixas etárias.
 - **Parâmetros** (`demography_param`): taxas, densidade, alcance, bem de comida (0 = sem comida), comida por pessoa e um fator por bioma;
   os não gravados valem o padrão do código. Mudar um parâmetro não refaz os meses já calculados.
-- **Comida:** com um bem escolhido e a cidade com povoado, o mês come do estoque (`stock_movement`, consumo, nota `demografia`) depois da
+- **Comida:** com um bem escolhido e a cidade com atividade ou estoque, o mês come do estoque (`stock_movement`, consumo, nota `demografia`) depois da
   produção do mês (o módulo se registra depois dela); o que faltar vira fome.
 - **Semente:** a fração de cada número vira 0 ou 1 pessoa por um sorteio SplitMix64 de (semente do mundo + mês + cidade); a semente é
   `WorldClock.derived_seed("demografia")` e a versão vai para `clock.models`. Mesma semente e versão = mesmos números.

@@ -100,6 +100,9 @@ public partial class Registry : RefCounted
         TerritoryVersionsMigration,  // RegistryTerritory.cs
         FieldHistoryMigration,  // RegistrySheet.cs
         DemographyMigration,  // RegistryDemography.cs
+        ProfilesMigration,  // RegistryProfiles.cs
+        NoRecipesMigration,  // RegistryProduction.cs
+        CityEconomyMigration,  // RegistryProduction.cs
     };
 
     WorldDb _db = new();

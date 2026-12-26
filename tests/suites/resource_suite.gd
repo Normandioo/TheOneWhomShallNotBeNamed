@@ -339,6 +339,35 @@ func _run_scene() -> void:
 		return fail("outro modo de mapa encerra o Rec")
 	res.rec_hidden.clear()
 
+	# Com um país selecionado, só aparece o que há dentro dele; o interruptor mostra o mundo todo.
+	main.tool_panel.resources_toggle.button_pressed = true
+	panel.back_requested.emit()
+	var ilha: int = reg.Create("pais", "País do ponto")
+	var nacoes = editor.layer("pais")
+	nacoes.Begin()
+	nacoes.Dab(EvronGeo.dir(-20.0, 40.0), 150.0, ilha, false, -1)  # só o ponto de ferro
+	var pintura = nacoes.End()
+	main.domains.open(ilha)
+	main.tool_panel.resources_toggle.button_pressed = false
+	main.tool_panel.resources_toggle.button_pressed = true
+	await frames(3)
+	var here: Array = panel.type_rows().map(func(row): return int(row.get_meta("id")))
+	if here != [ferro] or not panel.country_toggle.visible or not panel.type_rows()[0].accessibility_name.contains("1 lugar"):
+		return fail("com o país selecionado, só o recurso e o lugar de dentro: %s" % [here])
+	panel.type_chosen.emit(ferro)
+	if panel.occurrence_rows().size() != 1:
+		return fail("dentro do recurso, só os lugares do país")
+	panel.back_requested.emit()
+	panel.country_toggle.button_pressed = true
+	if panel.type_rows().size() != 2:
+		return fail("Mostrar o mundo todo traz os outros")
+	main.domains.deselect()
+	await frames(3)
+	if panel.type_rows().size() != 2 or panel.country_toggle.visible:
+		return fail("sem país selecionado, o mundo todo")
+	pintura.Undo()
+	main.tool_panel.resources_toggle.button_pressed = false
+
 	while main.commands.can_undo():
 		main.undo()
 	if reg.ResourceTypes("").size() != 0:

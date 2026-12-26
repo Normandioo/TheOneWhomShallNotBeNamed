@@ -137,6 +137,8 @@ public partial class Registry
         if (_db.Run("update place set name = @0, kind = @1, lat = @2, lon = @3, radius_km = @4 where id = @5",
                 Clean(name), kind, lat, lon, radiusKm, id) == 0)
             throw new ArgumentException($"lugar {id} não existe");
+        // A economia da cidade é o mesmo lugar: vai junto.
+        _db.Run("update settlement set name = @0, lat = @1, lon = @2 where place_id = @3", Clean(name), lat, lon, id);
     }
 
     public Dictionary Place(long id)
@@ -183,7 +185,7 @@ public partial class Registry
     /// Exclui um lugar criado por engano: recusa se alguma presença, estimativa ou distribuição o usa.
     public void DeletePlace(long id)
     {
-        long uses = Convert.ToInt64(_db.Scalar("select (select count(*) from presence where place_id = @0) + (select count(*) from population_estimate where place_id = @0) + (select count(*) from distribution where place_id = @0) + (select count(*) from settlement where place_id = @0)", id));
+        long uses = Convert.ToInt64(_db.Scalar("select (select count(*) from presence where place_id = @0) + (select count(*) from population_estimate where place_id = @0) + (select count(*) from distribution where place_id = @0)", id));
         if (uses > 0) throw new ArgumentException($"o lugar {id} está em uso ({uses} registros)");
         _db.Run("delete from place where id = @0", id);
     }

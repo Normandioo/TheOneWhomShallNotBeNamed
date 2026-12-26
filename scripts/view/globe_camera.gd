@@ -79,10 +79,12 @@ func handle_input(e: InputEvent) -> void:
 		elif mb.button_index == MOUSE_BUTTON_WHEEL_DOWN and mb.pressed:
 			target_dist = radius + (target_dist - radius) * pow(WHEEL_FACTOR, zoom_speed)
 		elif mb.button_index == MOUSE_BUTTON_LEFT or mb.button_index == MOUSE_BUTTON_RIGHT:
+			# Só é clique no mapa se o aperto também chegou aqui: um botão da UI que se refaz ao ser clicado deixa o soltar passar.
+			var pressed_here := _dragging
 			_dragging = mb.pressed
 			if mb.pressed:
 				_drag_moved = 0.0
-			elif _drag_moved < 4.0 and mb.button_index == MOUSE_BUTTON_LEFT:
+			elif pressed_here and _drag_moved < 4.0 and mb.button_index == MOUSE_BUTTON_LEFT:
 				clicked.emit(mb.position)
 	elif e is InputEventMouseMotion and _dragging:
 		var mm := e as InputEventMouseMotion

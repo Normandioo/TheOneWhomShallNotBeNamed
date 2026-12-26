@@ -10,9 +10,9 @@ const BASIC := "basico"
 ## [grupo, [[chave, nome]]]: a ordem do menu Opções → Ajuda
 const GROUPS := [
 	["Começo", [["basico", "Tutorial básico"], ["alto", "O alto da tela"], ["tempo", "Tempo, busca e menu Mundo"], ["mapas", "Modos de mapa"]]],
-	["Menus do cadastro selecionado", [["ficha", "Ficha"], ["governo", "Governo e relações"], ["povo", "Povo"], ["populacao", "População"], ["pg_territorio", "Território"], ["pg_calendarios", "Calendários do cadastro"]]],
-	["Telas", [["registros", "Registros"], ["sobreposicoes", "Sobreposições"]]],
-	["Ferramentas", [["territorio", "Pincel de território"], ["relevo", "Relevo"], ["recursos", "Recursos"], ["povoados", "Povoados"]]],
+	["Menus do cadastro selecionado", [["ficha", "Ficha"], ["governo", "Relações"], ["povo", "Culturas"], ["populacao", "População"], ["pg_territorio", "Território"], ["pg_calendarios", "Calendários do cadastro"]]],
+	["Telas", [["registros", "Lista geral"], ["sobreposicoes", "Sobreposições"]]],
+	["Ferramentas", [["territorio", "Pincel de território"], ["relevo", "Esculpir relevo"], ["recursos", "Recursos"], ["povoados", "Economia"]]],
 	["Janelas do menu Mundo", [["calendarios", "Calendários do mundo"], ["tipos", "Tipos, campos e vínculos"], ["regras", "Regras"]]],
 ]
 ## chave -> a página da ficha
@@ -141,7 +141,7 @@ func _open(key: String) -> String:
 		var page: String = SHEET_PAGES[key]
 		var sheet = m.domains.sheet
 		if m.domains.current() == 0:
-			return "Clique num país no mapa (ou escolha um cadastro nos Registros): o tutorial começa quando a ficha estiver aberta."
+			return "Clique num país no mapa (ou escolha um cadastro na Lista geral): o tutorial começa quando a ficha estiver aberta."
 		sheet.show_page(page)
 		if sheet.current_id() != m.domains.current():
 			m.domains.refresh_sheet()

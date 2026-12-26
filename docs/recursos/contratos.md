@@ -24,8 +24,9 @@ quebrar. "Vale agora" = implementado na etapa 1. "Reservado" = decidido, ainda s
 
 - Categorias: Minerais, Vegetação, Animal, Manufatura (ou nenhuma). Manufatura são os produtos fabricados; as outras, recursos naturais.
 - Cada bem tem uma unidade, de uma lista com dimensão (massa: kg, t; volume: m³, L; área: ha, km²; contagem: unidade, cabeça;
-  energia: kcal) ou "outra" (texto). Não há conversão: receitas, estoques e reservas usam só a unidade do próprio bem.
-- Trabalho em pessoas-dia; o mês tem a duração real (28 a 31 dias).
+  energia: kcal) ou "outra" (texto). Não há conversão: produção, estoques e reservas usam só a unidade do próprio bem.
+- Cada bem diz quanto uma pessoa produz por mês (padrão 1) e se é renovável (sem escolha do autor: vegetação e animal sim; mineral e sem
+  categoria não). Não há receitas, insumos, instalações nem capacidades.
 - Ocorrência: teor (%), profundidade (m), acesso, renovação por ano, política da reserva (normal, reposta pelo autor, bloqueada) e
   validade no tempo (existe de/até). Mudar a validade é uma mudança no mundo com data; mover no mapa é correção editorial.
 - Quem conhece (cadastro, período, estimativa própria) e direitos (controle, acesso, exploração, com período) são registros à parte,
@@ -33,7 +34,7 @@ quebrar. "Vale agora" = implementado na etapa 1. "Reservado" = decidido, ainda s
 - A divisão de uma área entre países é uma consulta pelo território pintado: a ocorrência e a reserva continuam uma só.
 - Não preenchido, desconhecido e zero são estados diferentes. Quantidade desconhecida não é estoque infinito.
 
-## Tempo e produção (vale agora, etapa 3, primeira cadeia)
+## Tempo e produção (vale agora; motor `producao-3`)
 
 - Instantes = `int64` de segundos universais. A produção é um módulo do relógio: na meia-noite do dia 1 de cada mês, processa o
   mês que terminou. Consultar o passado não processa nada.
@@ -41,16 +42,19 @@ quebrar. "Vale agora" = implementado na etapa 1. "Reservado" = decidido, ainda s
   um mês já feito, o mês não se repete (o banco pode ficar à frente do relógio, nunca atrás).
 - Estoque = soma de `stock_movement` (produção, consumo, intervenção), nunca negativo. Reserva restante = quantidade do autor menos
   o extraído (as movimentações com `occurrence_id`).
-- O que sai num mês só pode ser usado no mês seguinte. Dentro do povoado, a ordem das atividades decide quem fica com os
-  trabalhadores e os insumos. Entre povoados, só a reserva é disputada: se pedirem mais que ela, cada um leva a parte
+- Produção do mês = pessoas no bem × o que cada uma produz (não depende de quantos dias o mês tem). Fabricado sai em qualquer cidade;
+  bem da natureza precisa de uma ocorrência dele ao alcance. Renovável não pede quantidade e não gasta; não renovável pede e gasta.
+- Entre cidades, só a reserva é disputada: se pedirem mais que ela, cada um leva a parte
   proporcional ao que pediu.
 - Não há desfazer na configuração da produção nem nas intervenções: elas são histórico. Corrige-se com outra intervenção.
-- Capacidade: a receita pode exigir que o povoado saiba algo; a prática (1 a 100%) multiplica o rendimento do trabalho.
-- Instalações e ferramentas: bens do estoque que a receita exige e não gasta; cada unidade permite N vezes por mês.
-- Insumos alternativos: o primeiro é gasto e, se faltar, o seguinte cobre.
+- Quem produz o quê: um perfil é uma lista de bens com peso; a cidade recebe vários, cada um com um peso. A gente que sobra das
+  atividades à mão (a exceção) vai para os perfis com algum bem possível ali, pelo peso deles, e dentro de cada um pelo peso dos bens.
+  Isso é refeito no começo de cada mês e a cada mudança.
+- Toda cidade tem economia. Os trabalhadores são a % padrão do mundo sobre a população, a % própria da cidade ou um número digitado;
+  são refeitos no começo de cada mês. Sem população, só o número digitado.
 - Renovação: a reserva volta (por ano × dias ÷ 365) até a quantidade dada; fica em `occurrence_state`, fora do desfazer.
-- Estoque numa data = a soma das movimentações até ela. Totais por país = soma dos povoados no território (consulta).
-- Ainda não existe: cultivo sazonal (etapa 6), transporte, consumo pela população, perdas no armazenamento, difusão de capacidades.
+- Estoque numa data = a soma das movimentações até ela. Totais por país = soma das cidades no território (consulta).
+- Ainda não existe: cultivo sazonal (etapa 6), transporte, consumo pela população, perdas no armazenamento, insumos e cadeias de produção.
 
 ## Proteções e geração (valem agora, etapa 2)
 

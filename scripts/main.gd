@@ -118,6 +118,7 @@ var _since_save := 0.0
 
 var layer := 0                    # índice em MapLayers.LAYERS
 var tool := ToolPanel.NAVIGATE    # -1 navegar; senão TerrainBrush.Op
+var _pin_at := Vector3.ZERO     # onde o marcador está desenhado
 var selected_dir := Vector3.ZERO  # ponto fixado pelo clique (ZERO = nenhum)
 var brush_preview := Vector4.ZERO # o que foi para o parâmetro global "brush" (fora do editor não dá para lê-lo)
 var ruler: Ruler  # a régua de distâncias (botão Medir)
@@ -254,6 +255,7 @@ func _ready() -> void:
 	production.focus_map = globe.focus
 	production.create_good = resources.create_good
 	resources.clock = clock
+	resources.terrain = terrain
 	tool_panel.settlements_toggled.connect(func(open: bool) -> void:
 		if open:
 			resources.set_open(false)
@@ -326,6 +328,8 @@ func _ready() -> void:
 		_layout.call_deferred())
 	rec_legend.shown_changed.connect(resources.set_rec_visible)
 	production.setup(domains, settlement_panel, globe.settlements, terrain, territories, clock)  # registra-se no relógio
+	if domains.usable:
+		domains.sheet.city_economy_requested.connect(func(place_id: int) -> void: production.open_city(place_id))
 	production.month_processed.connect(func(_end: int) -> void: resources.refresh())  # a reserva mostrada mudou
 	demography.setup(domains, territories, clock)  # depois da produção: o mês come o que já estava no estoque
 	production.demography = demography
@@ -511,6 +515,7 @@ func _exit_tree() -> void:
 func _process(delta: float) -> void:
 	clock.tick(delta)
 	domains.tick()
+	_update_pin()
 	globe.update(delta)
 	territories.boundary_tool.update_zoom(globe.camera_altitude_km())
 	status_bar.show_camera_altitude(globe.camera_altitude_km())
@@ -1043,10 +1048,27 @@ func select(n: Vector3) -> void:
 		return
 	if domains.place_click(n):
 		return
+	# Clicar numa cidade abre a economia dela (menos quando a ficha está escolhendo um ponto para criar algo).
+	if not (domains.usable and domains.sheet.wants_pin()) and production.open_at(n, maxf(6.0, globe.camera_altitude_km() * 0.008)):
+		return
 	selected_dir = n
 	domains.set_fixed_point(n)
 	domains.pick(n, maxf(40.0, globe.camera_altitude_km() * 0.05))  # o clique em uma presença abre o cadastro (tolerância cresce com a altura)
 	layer_panel.show_selection("Ponto fixado:\n" + describe(n) if n != Vector3.ZERO else "Clique para fixar um ponto.")
+
+
+## O marcador de onde uma cidade (ou um lugar) vai ser criada: o ponto marcado na Economia, ou o ponto fixado enquanto a ficha
+## mostra um formulário que cria nele.
+func _update_pin() -> void:
+	var at: Vector3 = production.pending_dir
+	if at == Vector3.ZERO and domains.usable and domains.sheet.wants_pin():
+		at = domains.fixed_dir
+	if at == _pin_at:
+		return
+	_pin_at = at
+	var ll := EvronGeo.lat_lon(at) if at != Vector3.ZERO else Vector2.ZERO
+	globe.pin.show_items([] if at == Vector3.ZERO else [{"place_id": 0, "lat": ll.x, "lon": ll.y, "radius_km": 0.0,
+		"color": Color(1.0, 0.9, 0.25), "label": "◉ Vai ser criado aqui", "font_size": 52}])
 
 
 ## Texto do ponto n: coordenadas, altitude e se é terra ou mar.

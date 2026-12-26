@@ -1,6 +1,6 @@
 extends "res://tests/test_suite.gd"
 ## O que faltava das etapas 0 a 3 do plano de recursos (migração 21), sem cena: cópia antes de migrar; detalhes, validade e política
-## das ocorrências; quem conhece e direitos; divisão entre países; capacidades, instalações, insumos alternativos e renovação na
+## das ocorrências; quem conhece e direitos; divisão entre países; renovação, política e validade na
 ## produção; estoque numa data e por país; aviso de relevo mudado. As linhas "ERROR" das recusas são esperadas.
 
 const Calendar = preload("res://scripts/world/calendar.gd")
@@ -98,50 +98,28 @@ func run() -> void:
 		return fail("a divisão entre países soma a reserva toda: %s" % [shares])
 	ok("área sobre dois países: %d partes, a reserva não se duplica" % shares.size())
 
-	# Produção: capacidade, prática, instalação, insumos alternativos, política e validade.
+	# Produção: um bem fabricado não pede nada do mapa.
 	var vila: int = r.CreateSettlement("Vila", 0.0, 10.1, 100)
-	var carvoaria: int = r.CreateRecipe("Fazer carvão", "fabricacao", carvao, 1.0, 10.0, PackedFloat64Array([lenha, 4.0, sal, 8.0]))
-	var queimar: int = r.CreateCapability("Queimar carvão")
-	if r.CreateCapability("queimar CARVÃO") != queimar:
-		return fail("o mesmo nome de capacidade devolve a que existe")
-	r.SetRecipeExtras(carvoaria, queimar, PackedFloat64Array([forno, 5.0]), PackedFloat64Array([lenha, 1, sal, 1]))
-	var rec: Dictionary = r.Recipes()[0]
-	if rec.capability != "Queimar carvão" or rec.requirements.size() != 1 or rec.inputs[1].group != 1 or not rec.text.contains(" ou "):
-		return fail("a receita com capacidade, requisito e alternativa: %s" % [rec])
-	r.AddActivity(vila, carvoaria, 30)
+	r.AddActivity(vila, carvao, 10)
 	var jan: int = Calendar.to_seconds(1, 1, 1)
 	var feb: int = Calendar.to_seconds(1, 2, 1)
-	r.Intervene(vila, lenha, 40.0, jan, "")
-	r.Intervene(vila, sal, 400.0, jan, "")
-	r.RunMonth(jan, feb, terrain, {})
-	if not r.Activities(vila)[0].last.begins_with("parou: ninguém em Vila sabe Queimar carvão"):
-		return fail("sem a capacidade, parou: %s" % r.Activities(vila)[0].last)
-	r.SetSettlementCapability(vila, queimar, 50)
 	var mar: int = Calendar.to_seconds(1, 3, 1)
-	r.RunMonth(feb, mar, terrain, {})
-	if not r.Activities(vila)[0].last.begins_with("parou: falta Forno"):
-		return fail("sem o forno, parou: %s" % r.Activities(vila)[0].last)
-	r.Intervene(vila, forno, 2.0, feb, "")
 	var apr: int = Calendar.to_seconds(1, 4, 1)
-	r.RunMonth(mar, apr, terrain, {})
-	# 2 fornos × 5 = 10 vezes (o trabalho daria 30 × 31 ÷ 10 × 50% = 46,5); lenha 40 ÷ 4 = 10 vezes: gasta a lenha toda, sal nenhum.
-	if not _near(_stock(vila, carvao), 10.0) or _stock(vila, lenha) != 0.0 or not _near(_stock(vila, sal), 400.0) or not _near(_stock(vila, forno), 2.0):
-		return fail("instalação limita, a lenha vem antes do sal e o forno não é gasto: %s" % [r.Stock(vila)])
-	r.Intervene(vila, forno, 8.0, apr, "")
 	var may: int = Calendar.to_seconds(1, 5, 1)
-	r.RunMonth(apr, may, terrain, {})
-	# Sem lenha, o sal (a alternativa) cobre: 30 × 30 ÷ 10 × 50% = 45 vezes × 8 = 360 de sal.
-	if not _near(_stock(vila, carvao), 55.0) or not _near(_stock(vila, sal), 40.0):
-		return fail("a alternativa cobre o que faltou: %s" % [r.Stock(vila)])
-	ok("capacidade e prática, instalação que não é gasta e insumo alternativo")
+	r.Intervene(vila, sal, 400.0, jan, "")
+	for month in [[jan, feb], [feb, mar], [mar, apr], [apr, may]]:
+		r.RunMonth(month[0], month[1], terrain, {})
+	if not _near(_stock(vila, carvao), 40.0):
+		return fail("10 pessoas × 1 de carvão em quatro meses: %s" % [r.Stock(vila)])
+	ok("bem fabricado: pessoas × produção por mês, sem nada no mapa")
 
 	# Reserva: renovação, reposta pelo autor, bloqueada e validade no tempo.
-	var extrair: int = r.CreateRecipe("Extrair sal", "extracao", sal, 10.0, 30.0, PackedFloat64Array())
+	r.SetGoodProduction(sal, 10.0, false)
 	var mina: int = r.CreateSettlement("Mina", 0.0, 9.9, 30)
-	r.AddActivity(mina, extrair, 30)
+	r.AddActivity(mina, sal, 30)
 	r.SetOccurrenceDetails(point, NAN, NAN, "", 120.0, "normal", ALWAYS, FOREVER)  # renova 120 por ano
 	var jun: int = Calendar.to_seconds(1, 6, 1)
-	r.RunMonth(may, jun, terrain, {})  # tira 310
+	r.RunMonth(may, jun, terrain, {})  # tira 300
 	var jul: int = Calendar.to_seconds(1, 7, 1)
 	r.RunMonth(jun, jul, terrain, {})  # renova 120 × 30 ÷ 365 antes, depois tira 300
 	var res: Dictionary = r.OccurrenceReserve(point)
@@ -163,8 +141,8 @@ func run() -> void:
 	ok("renovação, reserva reposta pelo autor, bloqueada e ocorrência que só existe a partir de uma data")
 
 	# Estoque numa data passada e somado por país (uma consulta, não outro estoque).
-	if not _near(_stock_at(vila, carvao, Calendar.to_seconds(1, 4, 15)), 10.0) or _stock_at(vila, carvao, jan) != 0.0:
-		return fail("estoque numa data: abril tinha 10 de carvão; janeiro, nada")
+	if not _near(_stock_at(vila, carvao, Calendar.to_seconds(1, 4, 15)), 30.0) or _stock_at(vila, carvao, jan) != 0.0:
+		return fail("estoque numa data: abril tinha 30 de carvão; janeiro, nada")
 	var by_country: Array = r.StockByCountry(countries, terrain, FOREVER)
 	if by_country.is_empty() or by_country.any(func(x): return x.country_id != 0):
 		return fail("os povoados ficam fora dos países pintados: %s" % [by_country])

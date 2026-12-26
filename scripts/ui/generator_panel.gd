@@ -131,7 +131,7 @@ func _init() -> void:
 	_note(_into, "A riqueza do solo é uma leitura de baixa confiança.")
 	var seed_row: HBoxContainer = _spin("seed", "Semente", 0, 999999, 1)
 	seed_row.tooltip_text = "Outro número sorteia outros lugares entre os que servem"
-	_button(seed_row, "Sortear", func() -> void: spins.seed.value = randi() % 1000000)
+	_button(seed_row, "Outra variação", func() -> void: spins.seed.value = randi() % 1000000)
 
 	_title(form, "2 · Como preencher")
 	var cards := HBoxContainer.new()
@@ -185,9 +185,9 @@ func _init() -> void:
 	tests_toggle = _fold(_tests_box, "Testar a regra (avançado)")
 	var tests := HFlowContainer.new()
 	_into.add_child(tests)
-	_button(tests, "Testar estabilidade", func() -> void: stability_requested.emit(JSON.stringify(rule())))
-	_button(tests, "Avaliar às cegas", func() -> void: review_requested.emit(JSON.stringify(rule())))
-	_button(tests, "Comparar com gabarito", func() -> void: golden_requested.emit(JSON.stringify(rule()), false)).tooltip_text = \
+	_button(tests, "Ver se o resultado se repete", func() -> void: stability_requested.emit(JSON.stringify(rule())))
+	_button(tests, "Avaliar sem saber a origem", func() -> void: review_requested.emit(JSON.stringify(rule())))
+	_button(tests, "Comparar com minhas respostas", func() -> void: golden_requested.emit(JSON.stringify(rule()), false)).tooltip_text = \
 		"Testa a regra da tela nos lugares que você já julgou (dois terços deles)"
 	_button(tests, "Teste final", func() -> void: golden_requested.emit(JSON.stringify(rule()), true)).tooltip_text = \
 		"Usa o terço reservado. Rode só quando terminar de ajustar a regra: depois de olhar, ele deixa de ser uma prova independente"
@@ -365,7 +365,7 @@ func _show_factors() -> void:
 	spins.min_score.get_parent().visible = not _prefer.is_empty()
 	if _prefer.is_empty():
 		return
-	_note(factors_box, "Indícios (o peso soma na aptidão, até 100)")
+	_note(factors_box, "O que indica o recurso (o peso soma na aptidão, até 100)")
 	for f in _prefer:
 		var row := HBoxContainer.new()
 		factors_box.add_child(row)
@@ -535,7 +535,7 @@ func _refresh_texts() -> void:
 	for text in describe_rule(rule()):
 		var chip := Label.new()
 		chip.text = text
-		if text.contains("indício"):
+		if text.ends_with(" nota"):
 			chip.mouse_filter = Control.MOUSE_FILTER_PASS
 			chip.tooltip_text = "\n".join(_prefer.map(func(f): return "%s (+%d)" % [f.name, f.weight]))
 		chip.add_theme_font_size_override("font_size", 13)
@@ -553,7 +553,7 @@ func _refresh_texts() -> void:
 	_unit_label.text = "%s em cada km²" % plural_unit() if unit != "" else "em cada km²"
 	_unit_label.tooltip_text = _unit_label.text
 	if per <= 0.0:
-		_example.text = "Sem quantidade: os povoados não extraem destes lugares."
+		_example.text = "Sem quantidade: as cidades não extraem destes lugares."
 	elif output.selected == 1:
 		_example.text = "Um ponto com nota 100 teria %s." % short_number(per * 100.0)  # um ponto vale 100 km² (ResourceGenerator.PointKm2)
 	else:
@@ -595,7 +595,7 @@ static func describe_rule(r: Dictionary) -> Array[String]:
 	elif r.rocks.size() > 1:
 		out.append("%d tipos de rocha" % r.rocks.size())
 	if not r.prefer.is_empty():
-		out.append("%d %s" % [r.prefer.size(), "indício dá nota" if r.prefer.size() == 1 else "indícios dão nota"])
+		out.append("%d %s" % [r.prefer.size(), "sinal dá nota" if r.prefer.size() == 1 else "sinais dão nota"])
 	if out.is_empty() or (sea and out.size() == 1):
 		out.append("qualquer lugar do mar" if sea else "qualquer lugar em terra")
 	return out

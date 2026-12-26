@@ -19,9 +19,10 @@ var focus_map := Callable()
 var demography = null      # o DemographyController (recalcular); Main liga
 var create_good := Callable()  # func(nome) -> id: o resource_controller cria o bem (Manufatura), com desfazer
 var settlement_id := 0
-var _return_to_place := false  # a tela de receitas foi aberta de dentro de um povoado
+var _profile_open := 0         # o perfil aberto no catálogo
+var _outside := {}             # os bens dos perfis do povoado aberto que ficaram de fora: {bem: motivo}
 var _waiting := ""        # "" | "create" | "move"
-var _new := {}            # o povoado que o próximo clique cria
+var pending_dir := Vector3.ZERO  # o ponto marcado para a cidade nova (ZERO = nenhum): o Main desenha o marcador
 
 
 func setup(domain_hub, settlement_panel, settlement_layer, world_terrain, territory_editor, world_clock) -> void:
@@ -36,29 +37,22 @@ func setup(domain_hub, settlement_panel, settlement_layer, world_terrain, territ
 	clock.register(self)
 	panel.settlement_chosen.connect(func(id: int) -> void:
 		cancel_click()
-		_return_to_place = false
 		settlement_id = id
+		_redistribute()  # o que dá para fazer pode ter mudado desde o mês (um recurso novo, uma mina que acabou)
 		panel.show_screen("povoado")
 		refresh())
-	# ‹ volta um passo: da receita aberta de dentro do povoado, para a nova atividade; da nova atividade, para o povoado; do resto, para a lista.
+	# ‹ volta um passo: de produzir um bem, para o povoado; de aplicar, para os perfis; do resto, para a lista.
 	panel.back_requested.connect(func() -> void:
 		cancel_click()
 		panel.show_message("")
 		var screen: String = panel.current_screen()
-		if _return_to_place and screen == "receitas" and settlement_id != 0:
-			_return_to_place = false
-			panel.show_screen("atividade")
-		elif screen == "atividade" and settlement_id != 0:
+		if screen in ["atividade", "perfis"] and settlement_id != 0:  # perfis abertos pela cidade voltam para ela
 			panel.show_screen("povoado")
+		elif screen == "aplicar":
+			panel.show_screen("perfis")
 		else:
-			_return_to_place = false
 			settlement_id = 0
 			panel.show_screen("lista")
-		refresh())
-	panel.recipes_requested.connect(func() -> void:
-		cancel_click()
-		_return_to_place = false
-		panel.show_screen("receitas")
 		refresh())
 	panel.new_requested.connect(func() -> void:
 		cancel_click()
@@ -81,73 +75,91 @@ func setup(domain_hub, settlement_panel, settlement_layer, world_terrain, territ
 	panel.picker_requested.connect(func() -> void:
 		panel.show_screen("atividade")
 		refresh())
-	panel.new_activity_requested.connect(func() -> void:
-		cancel_click()
-		_return_to_place = true
-		panel.new_recipe()
-		panel.show_screen("receitas")
-		panel.show_message("Preencha a receita e salve: você volta para a nova atividade com ela na lista.")
+	panel.world_share_set.connect(func(pct: float) -> void:
+		hub.registry.SetWorldWorkShare(pct)
+		hub.registry.SyncCityEconomies(clock.now)
+		hub.registry.DistributeAll(clock.shown(), terrain, _layers())
+		refresh.call_deferred())
+	panel.follow_world_requested.connect(func() -> void:
+		hub.registry.FollowWorldShare(settlement_id)
+		hub.registry.SyncCityEconomies(clock.now)
+		_redistribute()
 		refresh())
-	panel.city_chosen.connect(func(place: int, workers: int, pct: float) -> void:
-		var made = hub.registry.CreateSettlementInCity(place, workers)
-		if made == null:
-			panel.show_message("Não deu para dar economia a esta cidade (veja o log).")
-			return
-		settlement_id = int(made)
-		if not is_nan(pct):
-			hub.registry.SetSettlementShare(settlement_id, pct)
-		panel.show_message("")
-		panel.show_screen("povoado")
-		refresh())
-	panel.create_requested.connect(func(new_name: String, workers: int) -> void:
-		if new_name.strip_edges() == "":
-			panel.show_message("Dê um nome à cidade nova.")
-			return
-		_new = {"name": new_name, "workers": workers}
-		_wait("create", "Clique no globo onde fica a cidade (Esc cancela)."))
-	panel.move_requested.connect(func() -> void: _wait("move", "Clique no novo lugar do povoado (Esc cancela)."))
+	panel.create_requested.connect(func() -> void:
+		_wait("create", "Clique no globo onde fica a cidade. Clique de novo para mover o marcador; Esc cancela."))
+	panel.create_confirmed.connect(_create_at_pin)
+	panel.move_requested.connect(func() -> void: _wait("move", "Clique no novo lugar da cidade (Esc cancela)."))
 	panel.cancel_requested.connect(cancel_click)
-	panel.recipe_saved.connect(_save_recipe)
 	panel.good_create_requested.connect(func(good_name: String) -> void:
 		var made: int = create_good.call(good_name) if create_good.is_valid() else 0
 		if made == 0:
-			panel.show_message("Dê um nome ao bem novo.")
+			panel.show_message("Dê um nome ao produto novo.")
 			return
 		panel.new_good.text = ""
+		if _profile_open != 0:
+			hub.registry.SetProfileGood(_profile_open, made, 1.0)
+			_redistribute_all()
 		refresh()
-		panel.choose_output(made)
-		panel.show_message("Bem criado. A unidade (kg, unidade…) se escolhe no painel Recursos, aba Editar."))
-	panel.recipe_delete_requested.connect(func(id: int) -> void:
-		_do(func(): hub.registry.DeleteRecipe(id), "Esta receita está em uso: tire as atividades que a usam antes."))
-	panel.activity_added.connect(func(recipe: int, workers: int) -> void:
-		if _do(func(): return hub.registry.AddActivity(settlement_id, recipe, workers), _free_text()) and panel.current_screen() == "atividade":
-			panel.show_screen("povoado")  # posta a atividade, volta para o povoado ver o cartão dela
+		panel.show_message("Produto criado e posto na atividade econômica. A unidade e quanto cada pessoa produz se escolhem no painel Recursos, em Editar."))
+	panel.activity_added.connect(func(good: int, workers: int) -> void:
+		if _do(func(): return hub.registry.AddActivity(settlement_id, good, workers), _free_text()):
+			_redistribute()
+			if panel.current_screen() == "atividade":
+				panel.show_screen("povoado")  # posta a atividade, volta para o povoado ver o cartão dela
 			refresh())
 	panel.activity_workers_set.connect(func(id: int, workers: int) -> void:
-		_do(func(): hub.registry.SetActivityWorkers(id, workers), _free_text()))
-	panel.activity_moved.connect(func(id: int, index: int) -> void: _do(func(): hub.registry.MoveActivityTo(id, index), ""))
-	panel.share_set.connect(func(pct: float) -> void: hub.registry.SetSettlementShare(settlement_id, pct))
-	panel.activity_removed.connect(func(id: int) -> void: _do(func(): hub.registry.DeleteActivity(id), ""))
+		_do(func(): hub.registry.SetActivityWorkers(id, workers), _free_text())
+		_redistribute())
+	panel.share_set.connect(func(pct: float) -> void:
+		hub.registry.SetSettlementShare(settlement_id, pct)
+		hub.registry.SyncCityEconomies(clock.now)
+		_redistribute()
+		refresh())
+	# --- perfis ---
+	panel.profiles_requested.connect(func() -> void:
+		panel.show_screen("perfis")
+		refresh())
+	panel.profile_created.connect(func(profile_name: String) -> void:
+		if profile_name.strip_edges() == "":
+			panel.show_message("Dê um nome à atividade econômica.")
+			return
+		var made = hub.registry.CreateProfile(profile_name)
+		panel.new_profile.text = ""
+		panel.show_message("")
+		_profile_open = int(made) if made != null else 0
+		refresh())
+	panel.profile_renamed.connect(func(id: int, profile_name: String) -> void:
+		_do(func(): hub.registry.RenameProfile(id, profile_name), "A atividade econômica precisa de um nome."))
+	panel.profile_deleted.connect(func(id: int) -> void:
+		hub.registry.DeleteProfile(id)
+		_profile_open = 0
+		refresh())
+	panel.profile_good_set.connect(func(profile: int, good: int, weight: float) -> void:
+		hub.registry.SetProfileGood(profile, good, weight)
+		_profile_open = profile
+		_redistribute_all()
+		refresh())
+	panel.apply_requested.connect(func(profile: int) -> void:
+		_profile_open = profile
+		panel.show_screen("aplicar")
+		refresh())
+	panel.apply_confirmed.connect(_apply_profile)
+	panel.settlement_profile_set.connect(func(profile: int, weight: float) -> void:
+		hub.registry.SetSettlementProfile(settlement_id, profile, weight)
+		_redistribute()
+		refresh())
+	panel.activity_removed.connect(func(id: int) -> void:
+		_do(func(): hub.registry.DeleteActivity(id), "")
+		_redistribute())
 	panel.stock_changed.connect(func(good: int, qty: float, note: String) -> void:
 		_do(func(): hub.registry.Intervene(settlement_id, good, qty, clock.now, note), "O estoque não tem tudo isso para tirar."))
 	panel.settlement_saved.connect(func(n: String, workers: int, reach: float) -> void:
-		_do(func(): hub.registry.SetSettlement(settlement_id, n, workers, reach), "O povoado precisa de um nome."))
+		_do(func(): hub.registry.SetSettlement(settlement_id, n, workers, reach), "A cidade precisa de um nome.")
+		_redistribute())
 	panel.focus_requested.connect(func() -> void:
 		var s := _settlement()
 		if not s.is_empty() and focus_map.is_valid():
 			focus_map.call(EvronGeo.dir(s.lat, s.lon), 1.0 + 2.5 * 150.0 / EvronGeo.RADIUS_KM))
-	panel.delete_requested.connect(func() -> void:
-		if _do(func(): hub.registry.DeleteSettlement(settlement_id), "Este povoado já tem histórico de estoque e não pode ser excluído."):
-			settlement_id = 0
-			panel.show_screen("lista")
-			refresh())
-	panel.capability_set.connect(func(cap_name: String, proficiency: int) -> void:
-		if cap_name.strip_edges() == "":
-			panel.show_message("Diga o que o povoado sabe fazer.")
-			return
-		var cap = hub.registry.CreateCapability(cap_name)
-		if cap != null:
-			_do(func(): hub.registry.SetSettlementCapability(settlement_id, int(cap), proficiency), ""))
 	panel.closed.connect(func() -> void: set_open(false))
 
 
@@ -175,7 +187,12 @@ func on_step(t: int) -> void:
 	var d := Calendar.from_seconds(t)
 	if d.day != 1 or d.hour != 0 or d.minute != 0 or d.second != 0:
 		return
-	var done = hub.registry.RunMonth(Calendar.add_months(t, -1), t, terrain, _layers())
+	var start := Calendar.add_months(t, -1)
+	var layers := _layers()
+	if not hub.registry.MonthDone(t):
+		hub.registry.SyncCityEconomies(start)  # cidades novas e população do começo do mês
+		hub.registry.DistributeAll(start, terrain, layers)  # os perfis olham o que dá para fazer no começo do mês
+	var done = hub.registry.RunMonth(start, t, terrain, layers)
 	if done != null and done.ran:
 		month_processed.emit(t)
 		refresh()
@@ -197,25 +214,41 @@ func refresh() -> void:
 	if hub == null or not hub.usable:
 		return
 	var shown: int = clock.shown()
+	if panel.visible:
+		hub.registry.SyncCityEconomies(clock.now)  # toda cidade tem economia
 	var rows: Array = hub.registry.SettlementsAt(shown)
 	if not rows.any(func(s): return int(s.id) == settlement_id) and settlement_id != 0:
 		settlement_id = 0
 		panel.show_screen("lista")
 	if panel.visible:
-		var goods: Array = hub.registry.ResourceTypes("").map(func(t): return {"id": int(t.id), "name": t.name, "unit": t.unit})
-		panel.show_catalog(goods, hub.registry.Recipes())
+		var goods: Array = hub.registry.ResourceTypes("").map(func(t): return {"id": int(t.id), "name": t.name, "unit": t.unit,
+			"per_person": float(t.per_person), "made": t.category == "manufatura"})
+		panel.show_catalog(goods)
 		var screen: String = panel.current_screen()
 		if screen == "lista":
 			for s in rows:
-				s.merge(_status(hub.registry.Activities(int(s.id))))
+				# shortcut: só pede as atividades de quem tem gente nelas (há mundos com centenas de cidades)
+				s.merge(_status(hub.registry.Activities(int(s.id)) if int(s.assigned) > 0 else []))
+			panel.show_world_share(hub.registry.WorldWorkShare())
 			panel.show_settlements(rows, settlement_id)
-		elif screen == "novo":
-			panel.show_cities(hub.registry.Cities(shown))
+		elif screen == "perfis":
+			panel.show_profiles(hub.registry.Profiles(), _profile_open)
+			_profile_open = panel.profile_id
+		elif screen == "aplicar":
+			panel.show_apply(hub.registry.ProfilePreview(_profile_open, shown, terrain, _layers()))
 		elif settlement_id != 0 and screen in ["povoado", "atividade"]:
-			panel.show_place(_settlement(rows), hub.registry.Activities(settlement_id), hub.registry.StockAt(settlement_id, shown),
-				hub.registry.SettlementCapabilities(settlement_id), Calendar.format(shown, false))
+			var place := _settlement(rows)
+			var acts: Array = hub.registry.Activities(settlement_id)
+			var by_hand := 0
+			for a in acts:
+				if int(a.profile_id) == 0:
+					by_hand += int(a.workers)
+			place["by_hand"] = by_hand
+			panel.show_world_share(hub.registry.WorldWorkShare())
+			panel.show_place(place, acts, hub.registry.StockAt(settlement_id, shown), Calendar.format(shown, false))
+			panel.show_place_profiles(hub.registry.SettlementProfiles(settlement_id), hub.registry.Profiles(), _outside)
 			if screen == "atividade":
-				panel.show_picker(hub.registry.RecipeBlocks(settlement_id, shown, terrain, _layers()))
+				panel.show_picker(hub.registry.GoodBlocks(settlement_id, shown, terrain, _layers()))
 		elif screen == "totais":
 			var countries = territories.layer("pais") if territories != null else null
 			if countries != null:
@@ -230,6 +263,63 @@ func refresh() -> void:
 		"radius_km": 0.0, "color": Color.WHITE if int(s.id) == settlement_id else Color(0.95, 0.85, 0.65), "label": "⌂ " + s.name}))
 
 
+## Refaz a gente dos perfis do povoado aberto (depois de qualquer mudança nele) e guarda o que ficou de fora, para a tela.
+func _redistribute() -> void:
+	if settlement_id == 0:
+		return
+	var outside = hub.registry.DistributeWorkers(settlement_id, clock.shown(), terrain, _layers())
+	_outside = outside if outside != null else {}
+
+
+## Um perfil mudou: todos os povoados que o usam se refazem.
+func _redistribute_all() -> void:
+	hub.registry.DistributeAll(clock.shown(), terrain, _layers())
+	_redistribute()
+
+
+## Abre a economia de uma cidade (o lugar): é o botão Economia da ficha e o clique na cidade no globo.
+func open_city(place_id: int) -> bool:
+	if not hub.usable:
+		return false
+	hub.registry.SyncCityEconomies(clock.now)
+	for s in hub.registry.Settlements():
+		if int(s.place_id) == place_id:
+			cancel_click()
+			settlement_id = int(s.id)
+			set_open(true)
+			_redistribute()
+			panel.show_screen("povoado")
+			refresh()
+			return true
+	return false
+
+
+## O clique no globo a até tolerance_km de uma cidade abre a economia dela. true = era uma cidade.
+func open_at(n: Vector3, tolerance_km: float) -> bool:
+	if not hub.usable or n == Vector3.ZERO:
+		return false
+	var best := 0
+	var near := tolerance_km
+	for c in hub.registry.Cities(clock.now):
+		var place: Dictionary = hub.registry.Place(int(c.place_id))
+		var km := n.angle_to(EvronGeo.dir(place.lat, place.lon)) * EvronGeo.RADIUS_KM
+		if km <= near:
+			near = km
+			best = int(c.place_id)
+	return best != 0 and open_city(best)
+
+
+## Aplica o perfil às cidades marcadas.
+func _apply_profile(profile: int, settlements: Array) -> void:
+	for s in settlements:
+		var current: Array = Array(hub.registry.SettlementProfiles(int(s))).filter(func(p): return int(p.profile_id) == profile)
+		hub.registry.SetSettlementProfile(int(s), profile, float(current[0].weight) if not current.is_empty() else 1.0)
+	hub.registry.DistributeAll(clock.shown(), terrain, _layers())
+	panel.show_screen("perfis")
+	refresh()
+	panel.show_message("%s: aplicada a %d %s." % [panel._profile(profile).get("name", "Atividade econômica"), settlements.size(), "cidade" if settlements.size() == 1 else "cidades"])
+
+
 ## Como foi o último mês do povoado, pelas notas das atividades: {status: "ok" | "warn" | "stop" | "", summary}. Um problema vale mais
 ## que o que foi feito: o autor precisa ver primeiro o que parou.
 static func _status(acts: Array) -> Dictionary:
@@ -239,9 +329,9 @@ static func _status(acts: Array) -> Dictionary:
 	for a in acts:
 		var note: String = a.last
 		if note.begins_with("parou") and stop == "":
-			stop = "✕ %s parou: %s" % [a.recipe, note.trim_prefix("parou: ")]
+			stop = "✕ %s parou: %s" % [a.good, note.trim_prefix("parou: ")]
 		elif (note.contains("(limitado") or note.contains("(só ") or note.begins_with("limitado") or note.begins_with("só ")) and warn == "":
-			warn = "⚠ %s limitado: %s" % [a.recipe, note.get_slice("(", 1).trim_suffix(")").trim_prefix("limitado: ") if note.contains("(") else note]
+			warn = "⚠ %s limitado: %s" % [a.good, note.get_slice("(", 1).trim_suffix(")").trim_prefix("limitado: ") if note.contains("(") else note]
 		if note.begins_with("+"):
 			made.append(note.get_slice(" (", 0))
 	if stop != "":
@@ -250,12 +340,14 @@ static func _status(acts: Array) -> Dictionary:
 		return {"status": "warn", "summary": warn}
 	if not made.is_empty():
 		return {"status": "ok", "summary": "✓ " + " · ".join(made)}
-	return {"status": "", "summary": "Sem atividades." if acts.is_empty() else "Ainda não houve mês processado."}
+	return {"status": "", "summary": "Sem produção." if acts.is_empty() else "Ainda não houve mês processado."}
 
 
 func cancel_click() -> void:
 	if _waiting != "":
 		_waiting = ""
+		pending_dir = Vector3.ZERO
+		panel.show_picked(false)
 		panel.waiting = false
 		panel.show_message("")
 
@@ -264,73 +356,35 @@ func cancel_click() -> void:
 func click(n: Vector3) -> bool:
 	if not hub.usable or not panel.visible or _waiting == "" or n == Vector3.ZERO:
 		return false
+	if _waiting == "create":  # só marca (ou move) o ponto: quem cria é o botão
+		pending_dir = n
+		panel.show_picked(true)
+		panel.show_message("Marcado. Clique em outro ponto para mover, ou em Criar cidade aqui.")
+		return true
 	var ll := EvronGeo.lat_lon(n)
-	var what := _waiting
 	cancel_click()
-	if what == "create":
-		var made = hub.registry.CreateSettlement(_new.name, ll.x, ll.y, _new.workers)
-		if made == null:
-			panel.show_message("Não deu para criar o povoado (veja o log).")
-			return true
-		settlement_id = int(made)
-		panel.new_name.text = ""
-		panel.show_screen("povoado")
-	else:
-		_do(func(): hub.registry.MoveSettlement(settlement_id, ll.x, ll.y), "")
+	_do(func(): hub.registry.MoveSettlement(settlement_id, ll.x, ll.y), "")
 	refresh()
 	return true
 
 
-func _save_recipe(id: int, data: Dictionary) -> void:
-	var inputs := PackedFloat64Array()
-	for i in data.inputs:
-		if is_nan(float(i.qty)):
-			panel.show_message("Informe a quantidade de cada insumo.")
-			return
-		inputs.append_array([i.good_id, i.qty])
-	if is_nan(float(data.output_qty)) or is_nan(float(data.labor_days)):
-		panel.show_message("Informe quanto a receita produz e quanto trabalho leva (em pessoas-dia).")
+## Cria a cidade e a economia dela no ponto marcado.
+func _create_at_pin(city_name: String, workers: int) -> void:
+	if pending_dir == Vector3.ZERO:
 		return
-	var requirements := PackedFloat64Array()
-	for q in data.get("requirements", []):
-		if is_nan(float(q.cycles)) or float(q.cycles) <= 0.0:
-			panel.show_message("Diga quantas vezes por mês cada instalação ou ferramenta permite fazer a receita.")
-			return
-		requirements.append_array([q.good_id, q.cycles])
-	var groups := PackedFloat64Array()
-	for i in data.inputs:
-		if int(i.get("group", 0)) != 0:
-			groups.append_array([i.good_id, i.group])
-	var why := "Confira a receita: nome, quantidades maiores que zero e um insumo que não seja o próprio bem produzido."
-	var before := _fingerprint()
-	var saved_id := id
-	if id == 0:
-		var made = hub.registry.CreateRecipe(data.name, data.kind, data.output_id, data.output_qty, data.labor_days, inputs)
-		saved_id = int(made) if made != null else 0
-	else:
-		hub.registry.UpdateRecipe(id, data.name, data.kind, data.output_id, data.output_qty, data.labor_days, inputs)
-	if saved_id == 0:  # o formulário fica como está, para corrigir
-		panel.show_message(why)
+	if city_name.strip_edges() == "":
+		panel.show_message("Dê um nome à cidade nova.")
 		return
-	if id != 0 and before == _fingerprint() and data.get("capability", "") == "" and requirements.is_empty() and groups.is_empty():
-		panel.show_message("")
-		refresh()
+	var ll := EvronGeo.lat_lon(pending_dir)
+	var made = hub.registry.CreateSettlement(city_name, ll.x, ll.y, workers)
+	if made == null:
+		panel.show_message("Não deu para criar a cidade (veja o log).")
 		return
-	var cap := 0
-	if String(data.get("capability", "")) != "":
-		var made_cap = hub.registry.CreateCapability(data.capability)
-		cap = int(made_cap) if made_cap != null else 0
-	hub.registry.SetRecipeExtras(saved_id, cap, requirements, groups)
-	panel.show_message("")
-	if id == 0:
-		panel.new_recipe()
-	if id == 0 and _return_to_place and settlement_id != 0:
-		_return_to_place = false
-		panel.show_screen("atividade")
-		refresh()
-		panel.show_message("Receita \"%s\" criada. Aperte ＋ nela para pôr neste povoado." % String(data.name).strip_edges())
-	else:
-		refresh()
+	cancel_click()
+	settlement_id = int(made)
+	panel.new_name.text = ""
+	panel.show_screen("povoado")
+	refresh()
 
 
 ## Roda uma gravação do Registry. O C# recusa com exceção, que no GDScript vira só um erro no log: o sucesso é o banco ter mudado.
@@ -344,14 +398,14 @@ func _do(action: Callable, refusal: String) -> bool:
 
 
 func _fingerprint() -> String:
-	var rows: Array = [hub.registry.Settlements(), hub.registry.Recipes()]
+	var rows: Array = [hub.registry.Settlements(), hub.registry.Profiles()]
 	if settlement_id != 0:
 		rows.append_array([hub.registry.Activities(settlement_id), hub.registry.Stock(settlement_id)])
 	return var_to_str(rows)
 
 
 func _free_text() -> String:
-	return "Não há trabalhadores livres para isso: diminua outra atividade ou aumente a gente do povoado em Detalhes."
+	return "Não há pessoas sem ocupação para isso: diminua outra produção ou aumente os trabalhadores da cidade em Detalhes."
 
 
 func _settlement(rows: Array = []) -> Dictionary:

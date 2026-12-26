@@ -63,7 +63,7 @@ func _init() -> void:
 	var head := HBoxContainer.new()
 	box.add_child(head)
 	var title := Label.new()
-	title.text = "Registros"
+	title.text = "Lista geral"
 	UiKit.style_heading(title)
 	title.add_theme_font_size_override("font_size", 18)
 	title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -71,13 +71,13 @@ func _init() -> void:
 	var help := Button.new()
 	help.text = "?"
 	help.custom_minimum_size.x = 30
-	help.tooltip_text = "Ver o que cada botão dos Registros faz"
+	help.tooltip_text = "Ver o que cada botão da Lista geral faz"
 	help.pressed.connect(func() -> void: tutorial_requested.emit())
 	head.add_child(help)
 	var fold := Button.new()
 	fold.icon = UiIcons.get_icon("close", 16)
 	fold.flat = true
-	fold.tooltip_text = "Fechar os Registros · O"
+	fold.tooltip_text = "Fechar a Lista geral · O"
 	fold.pressed.connect(func() -> void: hide())
 	head.add_child(fold)
 	_query = LineEdit.new()

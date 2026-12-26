@@ -11,6 +11,7 @@ const GeneratorPanel = preload("res://scripts/ui/generator_panel.gd")
 const ResourceProfiles = preload("res://scripts/ui/resource_profiles.gd")
 
 signal query_changed
+signal every_country_toggled(on: bool)      # com um país selecionado: ver o mundo todo
 signal type_chosen(id: int)
 signal back_requested                      # voltar do recurso para a lista
 signal create_requested(name: String, category: String)
@@ -68,6 +69,9 @@ signal tutorial_requested         # o botão "?" do cabeçalho
 var query: LineEdit
 var types: VBoxContainer         # os dois grupos, uma linha (botão) por recurso
 var empty_list: Label
+var country_line: Label           # "Só o que há em …"
+var country_toggle: CheckButton
+var _country_name := ""          # o país que filtra a lista ("" = sem filtro)
 var menu_button: MenuButton      # ⋯: gerar todos, ferramentas do autor, editar e excluir
 var subtitle: Label              # "Mineral · em t · 3 lugares no mapa"
 var new_origin := "natureza"     # o recurso novo: "natureza" ou "fabricado"
@@ -129,6 +133,9 @@ var type_description: LineEdit
 var type_category: OptionButton
 var type_unit: OptionButton
 var unit_other: LineEdit
+var type_per_person: LineEdit     # quanto uma pessoa produz por mês
+var type_renewable: CheckBox      # só da natureza: renovável nunca acaba
+var _renewable := false          # o recurso na tela é renovável
 var shares_line: Label
 var details := {}                # controles dos detalhes da ocorrência
 var knowledge_list: ItemList
@@ -206,6 +213,13 @@ func _init() -> void:
 func _build_list(box: VBoxContainer) -> void:
 	list_box = _column(box)
 	browse_box = _column(list_box)
+	country_line = _note(browse_box, "")
+	country_toggle = CheckButton.new()
+	country_toggle.text = "Mostrar o mundo todo"
+	country_toggle.toggled.connect(func(on: bool) -> void: every_country_toggled.emit(on))
+	browse_box.add_child(country_toggle)
+	country_line.hide()
+	country_toggle.hide()
 	query = _edit(browse_box, "Buscar recurso")
 	query.right_icon = UiIcons.get_icon("search", 16)
 	query.text_changed.connect(func(_t: String) -> void: query_changed.emit())
@@ -258,7 +272,7 @@ func _build_new(box: VBoxContainer) -> void:
 	new_name.text_changed.connect(func(_t: String) -> void: _sync_new())
 	_section_title(box, "De onde ele vem?")
 	_origin_cards["natureza"] = _choice_card(box, "mountains", "Da natureza",
-		"Está no mundo: mina, floresta, rebanho. Vai para o mapa e os povoados extraem dele.", func() -> void: _pick_origin("natureza"))
+		"Está no mundo: mina, floresta, rebanho. Vai para o mapa e as cidades extraem dele.", func() -> void: _pick_origin("natureza"))
 	var kinds := HFlowContainer.new()
 	box.add_child(kinds)
 	for c in CATEGORIES:
@@ -269,7 +283,7 @@ func _build_new(box: VBoxContainer) -> void:
 			chip.icon = UiIcons.get_icon(CATEGORY_ICON[c[0]], 16)
 			_kind_chips[c[0]] = chip
 	_origin_cards["fabricado"] = _choice_card(box, "hammer", "Fabricado",
-		"Feito nos povoados por uma receita, como espada ou pão. Não vai para o mapa.", func() -> void: _pick_origin("fabricado"))
+		"Feito nas cidades, como espada ou pão. Não vai para o mapa.", func() -> void: _pick_origin("fabricado"))
 	_section_title(box, "Unidade")
 	var units := HFlowContainer.new()
 	box.add_child(units)
@@ -430,7 +444,7 @@ func _build_type(box: VBoxContainer) -> void:
 	reserve_row.add_child(amount_label)
 	reserve_edit = _edit(reserve_row, "não informada")
 	reserve_edit.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	reserve_edit.tooltip_text = "Quanto há neste lugar, na unidade do recurso. Sem quantidade, os povoados não extraem dele."
+	reserve_edit.tooltip_text = "Quanto há neste lugar, na unidade do recurso. Num recurso que não se renova, sem quantidade as cidades não produzem dele."
 	_reserve_unit = Label.new()
 	reserve_row.add_child(_reserve_unit)
 	_button(reserve_row, "Salvar", func() -> void: reserve_saved.emit(reserve_edit.text))
@@ -512,7 +526,16 @@ func _build_edit(page: VBoxContainer) -> void:
 	unit_other.accessibility_name = "Qual unidade"
 	page.add_child(unit_other)
 	type_unit.item_selected.connect(func(i: int) -> void: unit_other.visible = i == type_unit.item_count - 1)
-	_note(page, "Receitas, estoques e quantidades usam só esta unidade.").modulate = Color(1, 1, 1, 0.7)
+	_note(page, "Produção, estoques e quantidades usam só esta unidade.").modulate = Color(1, 1, 1, 0.7)
+
+	_section_title(page, "Na economia")
+	type_per_person = LineEdit.new()
+	type_per_person.tooltip_text = "Quanto uma pessoa produz deste produto por mês, na unidade dele"
+	_field(page, "Cada pessoa produz por mês", type_per_person)
+	type_renewable = CheckBox.new()
+	type_renewable.text = "Renovável: nunca acaba"
+	type_renewable.tooltip_text = "Renovável precisa estar no mapa perto da cidade, mas não gasta quantidade. Sem marcar, cada lugar precisa de quantidade e a produção a gasta."
+	page.add_child(type_renewable)
 
 	var save := _button(page, "Salvar alterações", func() -> void:
 		type_saved.emit(type_name.text, type_description.text, _category_code(type_category), _unit_text(), type_color.color))
@@ -592,6 +615,15 @@ func _sync_footer() -> void:
 	_footer_slot.visible = one or all
 
 
+## O país selecionado ("" = nenhum) e se o autor pediu o mundo todo. Chame antes de show_types.
+func show_country(country: String, every: bool) -> void:
+	_country_name = "" if every else country
+	country_line.visible = country != ""
+	country_toggle.visible = country != ""
+	country_toggle.set_pressed_no_signal(every)
+	country_line.text = "País selecionado: %s." % country if every else "Só o que há em %s." % country
+
+
 ## rows: o que Registry.ResourceTypes devolve.
 func show_types(rows: Array, selected: int) -> void:
 	_types_rows = rows
@@ -605,7 +637,7 @@ func _build_types() -> void:
 	for child in types.get_children():
 		types.remove_child(child)
 		child.queue_free()
-	var groups := [["Da natureza", "ficam no mapa", "mountains", NATURE + [""]], ["Fabricados", "feitos nos povoados", "house", ["manufatura"]]]
+	var groups := [["Da natureza", "ficam no mapa", "mountains", NATURE + [""]], ["Fabricados", "feitos nas cidades", "house", ["manufatura"]]]
 	for g in groups:
 		var mine: Array = _types_rows.filter(func(t): return _category_of(t) in g[3])
 		if mine.is_empty():
@@ -629,7 +661,7 @@ func _build_types() -> void:
 				if _category_of(t) == c:
 					_type_row(t)
 	empty_list.visible = _types_rows.is_empty() and query.text == ""
-	empty_list.text = "Nenhum recurso ainda. Comece em ＋ Novo recurso."
+	empty_list.text = "Nenhum recurso ainda. Comece em ＋ Novo recurso." if _country_name == "" else "Nenhum recurso em %s." % _country_name
 
 
 ## A categoria conhecida do recurso ("" = sem categoria).
@@ -650,11 +682,11 @@ func _type_row(t: Dictionary) -> void:
 	var made: bool = t.category == "manufatura" and int(t.count) == 0
 	var state: String
 	if made:
-		var recipes := int(t.get("recipes", 0))
-		state = "sem receita" if recipes == 0 else "%d %s" % [recipes, "receita" if recipes == 1 else "receitas"]
+		var profiles := int(t.get("profiles", 0))
+		state = "sem atividade" if profiles == 0 else "%d %s" % [profiles, "atividade" if profiles == 1 else "atividades"]
 	else:
 		state = "fora do mapa" if int(t.count) == 0 else "%d %s" % [t.count, "lugar" if int(t.count) == 1 else "lugares"]
-	var missing := state in ["sem receita", "fora do mapa"]
+	var missing := state in ["sem atividade", "fora do mapa"]
 	var row := _button(types, "", func() -> void: type_chosen.emit(int(t.id)))
 	row.set_meta("id", int(t.id))
 	row.set_meta("category", category)
@@ -724,6 +756,7 @@ func show_type(t: Dictionary) -> void:
 	add_row.visible = not _made
 	made_note.visible = _made
 	subtitle.visible = open
+	_renewable = open and t.category != "manufatura" and bool(t.get("renewable", false))
 	if open:
 		_dot.texture = UiIcons.get_icon(CATEGORY_ICON.get(_category_of(t), "resources"), 20)
 		_dot.modulate = _color(t.rgb)
@@ -758,6 +791,9 @@ func show_type(t: Dictionary) -> void:
 	type_unit.select(0 if t.unit == "" else (1 + known if known >= 0 else type_unit.item_count - 1))
 	unit_other.text = t.unit if known < 0 else ""
 	unit_other.visible = type_unit.selected == type_unit.item_count - 1
+	type_per_person.text = _plain(float(t.get("per_person", 1.0)))
+	type_renewable.set_pressed_no_signal(bool(t.get("renewable", false)))
+	type_renewable.visible = t.category != "manufatura"
 	type_color.color = _color(t.rgb)
 
 
@@ -775,16 +811,16 @@ func show_occurrences(rows: Array, selected: int) -> void:
 		_names[id] = o.name if o.name != "" else "%s %d" % ["Área" if o.kind == "area" else "Ponto", counts[o.kind]]
 		var chosen := id == selected
 		var row := Button.new()
-		row.text = ("▾  " if chosen else "▸  ") + describe(o, _names[id], _reserve_unit.text)
-		row.tooltip_text = describe(o, _names[id], _reserve_unit.text)
+		row.text = ("▾  " if chosen else "▸  ") + describe(o, _names[id], _reserve_unit.text, _renewable)
+		row.tooltip_text = describe(o, _names[id], _reserve_unit.text, _renewable)
 		row.alignment = HORIZONTAL_ALIGNMENT_LEFT
 		row.clip_text = true
 		row.add_theme_font_size_override("font_size", 14)
 		row.icon = UiIcons.get_icon("patch" if o.kind == "area" else "place", 16)
 		for state in ["icon_normal_color", "icon_hover_color", "icon_pressed_color", "icon_focus_color"]:
 			row.add_theme_color_override(state, _color(o.rgb))
-		if is_nan(float(o.get("reserve", NAN))):
-			row.add_theme_color_override("font_color", WARN)  # sem quantidade: os povoados não extraem daqui
+		if not _renewable and is_nan(float(o.get("reserve", NAN))):
+			row.add_theme_color_override("font_color", WARN)  # sem quantidade: as cidades não extraem daqui
 		row.set_meta("id", id)
 		if chosen:
 			row.add_theme_stylebox_override("normal", UiKit.active_style())
@@ -804,16 +840,16 @@ func show_occurrences(rows: Array, selected: int) -> void:
 	empty_occurrences.visible = rows.is_empty() and not _made
 
 
-## A aba "Produção" de um bem fabricado: recipes = os nomes das receitas que o fazem; makers = Registry.GoodMakers.
-func show_made(recipes: Array, makers: Array, unit: String) -> void:
-	var lines: Array[String] = ["Bem fabricado: não precisa estar no mapa. Ele é feito nos povoados, por uma receita de fabricação."]
-	lines.append("Nenhuma receita faz este bem ainda: crie uma no painel Povoados, em Receitas." if recipes.is_empty()
-		else "Receitas que fazem: " + ", ".join(recipes))
+## A aba "Produção" de um bem fabricado: profiles = os nomes dos perfis que o produzem; makers = Registry.GoodMakers.
+func show_made(profiles: Array, makers: Array, unit: String) -> void:
+	var lines: Array[String] = ["Produto fabricado: não precisa estar no mapa. As cidades o produzem."]
+	lines.append("Nenhuma atividade econômica produz este produto ainda: ponha-o numa, em Economia › Atividades econômicas." if profiles.is_empty()
+		else "Atividades econômicas que produzem: " + ", ".join(profiles))
 	for m in makers:
 		lines.append("⌂ %s: %s%s em estoque%s" % [m.name, _plain(m.qty), " " + unit if unit != "" else "",
 			", %d pessoas fazendo" % m.workers if int(m.workers) > 0 else ""])
-	if not recipes.is_empty() and makers.is_empty():
-		lines.append("Nenhum povoado faz nem tem este bem ainda: ponha a receita numa atividade.")
+	if not profiles.is_empty() and makers.is_empty():
+		lines.append("Nenhuma cidade faz nem tem este produto ainda: aplique a atividade econômica a uma cidade.")
 	made_note.text = "\n".join(lines)
 
 
@@ -1081,12 +1117,15 @@ func show_message(text: String) -> void:
 
 
 ## o: uma linha de Registry.Occurrences (as áreas trazem area_km2); label: o nome mostrado; unit: a do recurso. A quantidade aparece sempre.
-static func describe(o: Dictionary, label: String, unit := "") -> String:
+static func describe(o: Dictionary, label: String, unit := "", renewable := false) -> String:
 	var parts: Array[String] = [label]
 	if o.kind == "area":
 		parts.append("%s km²" % _thousands(roundi(o.area_km2)) if o.area_km2 > 0.0 else "sem pintura")
 	var reserve := float(o.get("reserve", NAN))
-	parts.append("⚠ sem quantidade" if is_nan(reserve) else _plain(reserve) + (" " + unit if unit != "" else ""))
+	if renewable:
+		parts.append("renovável")
+	else:
+		parts.append("⚠ sem quantidade" if is_nan(reserve) else _plain(reserve) + (" " + unit if unit != "" else ""))
 	if o.origin == "gerada":
 		parts.append("protegida" if o.fixed else "sugerida")
 	return " · ".join(parts)

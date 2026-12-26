@@ -57,8 +57,8 @@ public partial class Registry
         ("mortalidade", "Mortalidade", 32, "‰ ao ano"),
         ("densidade", "Densidade que a terra sustenta", 20, "pessoas por km²"),
         ("alcance_km", "Alcance da cidade (raio do campo que a alimenta)", 30, "km"),
-        ("comida_bem", "Bem de comida (0 = sem comida no cálculo)", 0, "id do bem"),
-        ("comida_por_pessoa", "Comida por pessoa", 1, "unidades do bem ao ano"),
+        ("comida_bem", "Produto que serve de comida (0 = sem comida no cálculo)", 0, "id do produto"),
+        ("comida_por_pessoa", "Comida por pessoa", 1, "unidades do produto ao ano"),
         ("fome", "Mortalidade por fome (com toda a comida faltando)", 300, "‰ ao ano"),
         ("bioma.0", "Fator: sem bioma", 1, "×"),
         ("bioma.1", "Fator: Deserto / rochoso", 0.1, "×"),
@@ -117,7 +117,8 @@ public partial class Registry
 
         var cities = _db.Rows("""
             select p.id, p.name, p.lat, p.lon, x.subject_id, x.low,
-                   (select s.id from settlement s where s.place_id = p.id)
+                   (select s.id from settlement s where s.place_id = p.id and (exists (select 1 from activity a where a.settlement_id = s.id)
+                       or exists (select 1 from stock_movement m where m.settlement_id = s.id)))
             from place p join population_estimate x on x.id = (
                 select y.id from population_estimate y where y.place_id = p.id and y.t <= @0 and y.level is null and y.low = y.high
                 order by y.t desc, y.id desc limit 1)
@@ -156,7 +157,7 @@ public partial class Registry
                     famine = Whole(p0 * famineRate / 12 * months * missing, rng);
                     foodNote = $"; comeu {People(eaten)} de {People(need)} de {foodName}" + (missing > 0 ? $" (faltou {Math.Round(missing * 100)}%)" : "");
                 }
-                else if (food > 0) foodNote = "; sem povoado: a comida não entra";
+                else if (food > 0) foodNote = "; sem economia: a comida não entra";
                 double after = Math.Max(0, p0 + births - deaths - crowding - famine);
                 string note = $"Nascimentos {People(births)} ({People(birth * 1000)}‰/ano), mortes {People(deaths)} ({People(death * 1000)}‰/ano), " +
                               $"aglomeração {People(crowding)} (teto {People(Math.Round(cap))}: {People(density)}/km² × bioma ×{People(factor)} × {People(Math.Round(area))} km²), " +

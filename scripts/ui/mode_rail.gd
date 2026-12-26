@@ -18,7 +18,7 @@ const ICON := 20
 # Nível territorial (mundo): [nível, ícone, dica, sigla embaixo do ícone]
 const WORLD := [["pais", "politics", "Política: países", "Pol"], ["subdivisoes", "organization", "Política: subdivisões do país aberto (cada uma na sua cor, os outros países em cinza)", "Sub"], ["religiao", "religion", "Religião", "Rel"], ["cultura", "culture", "Cultura", "Cul"],
 	["etnia", "ethnicity", "Etnia", "Etn"], ["raca", "race", "Raça", "Raç"], ["idioma", "language", "Idioma", "Idi"],
-	["bioma", "ecology", "Biomas (a camada editável: todos os biomas; pinte pela barra do Relevo)", "Bio"],
+	["bioma", "ecology", "Biomas (a camada editável: todos os biomas; pinte pela barra Esculpir relevo)", "Bio"],
 	["recursos", "resources", "Recursos: todos juntos, cada um na sua cor (a legenda liga e desliga; o clique abre o recurso)", "Rec"]]
 const LEVEL_NAME := {"pais": "político", "subdivisoes": "subdivisões", "religiao": "religiões", "cultura": "culturas", "etnia": "etnias", "raca": "raças", "idioma": "idiomas", "bioma": "biomas", "recursos": "recursos"}
 # Grupo de camadas (planeta): [grupo em MapLayers, ícone]
