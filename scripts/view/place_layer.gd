@@ -288,7 +288,7 @@ func _place_label(first: Dictionary, text: String) -> void:
 	label.billboard = BaseMaterial3D.BILLBOARD_ENABLED
 	label.fixed_size = true
 	label.pixel_size = LABEL_PIXEL
-	label.font_size = 32
+	label.font_size = int(first.get("font_size", 32))
 	label.outline_size = 10
 	label.outline_modulate = Color(0, 0, 0, 0.9)
 	label.modulate = _color_of(first).lightened(0.25)

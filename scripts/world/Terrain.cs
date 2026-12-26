@@ -42,6 +42,7 @@ public partial class Terrain : RefCounted
             throw new ArgumentException($"altitude deveria ser FORMAT_RF, veio {height.GetFormat()}");
         Size = height.GetSize();
         EditedTiles.Clear();
+        _base.Clear();
         _rowTop = int.MaxValue;
         _rowBottom = -1;
         Dirty = RiversDirty = false;
@@ -98,8 +99,8 @@ public partial class Terrain : RefCounted
 
     public void SetH(int idx, float meters)
     {
+        MarkEditedTile(idx);  // antes de mudar: guarda o Gleba do bloco
         H[idx] = meters;
-        MarkEditedTile(idx);
         MarkHeightRows(idx / Size.X, idx / Size.X);
     }
 
@@ -110,8 +111,19 @@ public partial class Terrain : RefCounted
         Dirty = true;
     }
 
-    private void MarkEditedTile(int index) =>
-        EditedTiles.Add(index / Size.X / EditTileSize * EditTilesAcross + index % Size.X / EditTileSize);
+    private void MarkEditedTile(int index)
+    {
+        int tile = index / Size.X / EditTileSize * EditTilesAcross + index % Size.X / EditTileSize;
+        if (EditedTiles.Add(tile)) KeepBase(tile);
+    }
+
+    // O Gleba de cada bloco que já teve edição, guardado antes da primeira mudança: a consulta a uma data anterior à primeira versão
+    // do bloco volta a ele. Só os blocos editados (20 KiB cada), não o mapa inteiro.
+    private readonly Dictionary<int, byte[]> _base = new();
+
+    internal void KeepBase(int tile) => _base.TryAdd(tile, PackEditedTile(tile));
+
+    internal byte[] BaseTile(int tile) => _base[tile];
 
     private Rect2I EditTileRect(int tile)
     {
@@ -317,8 +329,8 @@ public partial class Terrain : RefCounted
     internal void SetRiverByte(int idx, byte value)
     {
         if (R[idx] == value) return;
-        R[idx] = value;
         MarkEditedTile(idx);
+        R[idx] = value;
         RiversDirty = true;
     }
 

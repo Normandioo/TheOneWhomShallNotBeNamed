@@ -42,7 +42,7 @@ func _init() -> void:
 					checks[id].button_pressed = pair[1])
 		actions.add_child(b)
 	var note := Label.new()
-	note.text = "Clique num lugar do mapa para abrir o recurso. Os fabricados ficam nos povoados."
+	note.text = "Clique num lugar do mapa para abrir o recurso. Os fabricados ficam nas cidades."
 	note.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	note.custom_minimum_size.x = WIDTH - 24
 	note.add_theme_font_size_override("font_size", 12)

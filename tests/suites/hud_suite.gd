@@ -176,3 +176,22 @@ func run() -> void:
 	main.territories.stop_painting()
 	tree.root.size = before
 	ok("1280 × 720: o alto, a janela, os modos e as barras cabem sem se sobrepor")
+
+	# Um soltar que escapa da UI (sem o aperto no mapa) não é clique no mapa; apertar e soltar no mapa é.
+	var clicks := [0]
+	var count := func(_dir: Vector3) -> void: clicks[0] += 1
+	main.globe.surface_clicked.connect(count)
+	var button := InputEventMouseButton.new()
+	button.button_index = MOUSE_BUTTON_LEFT
+	button.position = Vector2(5, 5)
+	main.globe.handle_input(button)
+	if clicks[0] != 0:
+		return fail("o soltar sem o aperto não pode contar como clique no mapa")
+	button.pressed = true
+	main.globe.handle_input(button)
+	button.pressed = false
+	main.globe.handle_input(button)
+	if clicks[0] != 1:
+		return fail("apertar e soltar no mapa é um clique: %d" % clicks[0])
+	main.globe.surface_clicked.disconnect(count)
+	ok("o clique da UI não vaza para o mapa")

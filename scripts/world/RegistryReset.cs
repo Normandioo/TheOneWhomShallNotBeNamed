@@ -15,7 +15,9 @@ public partial class Registry
         "from place where not exists (select 1 from presence x where x.place_id = place.id) " +
         "and not exists (select 1 from population_estimate x where x.place_id = place.id) " +
         "and not exists (select 1 from distribution x where x.place_id = place.id) " +
-        "and not exists (select 1 from settlement x where x.place_id = place.id)";  // a cidade de um povoado não está solta
+        "and not exists (select 1 from settlement x where x.place_id = place.id and (x.work_manual = 1 " +
+        "or exists (select 1 from activity a where a.settlement_id = x.id) or exists (select 1 from settlement_profile q where q.settlement_id = x.id) " +
+        "or exists (select 1 from stock_movement m where m.settlement_id = x.id)))";  // a cidade com economia não está solta
 
     /// Marca os cadastros que vão sair numa tabela temporária e apaga, na ordem que as chaves permitem, tudo o que depende deles.
     /// Chamar dentro de uma transação. Devolve quantos cadastros saíram.

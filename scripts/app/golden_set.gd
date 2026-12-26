@@ -50,7 +50,7 @@ static func measure(places: Array, accepted: PackedInt32Array) -> Dictionary:
 
 ## O resultado em palavras. before = a regra da avaliação; now = a regra na tela.
 static func report(now: Dictionary, before: Dictionary, same_rule: bool, final_test: bool) -> String:
-	var title := "Teste final (parte reservada)" if final_test else "Gabarito"
+	var title := "Teste final (parte reservada)" if final_test else "Minhas respostas"
 	if now.yes_total < FEW or now.no_total < FEW:
 		return "%s: poucas respostas para comparar (%d aprovados, %d rejeitados; são precisos %d de cada)." % [
 			title, now.yes_total, now.no_total, FEW]

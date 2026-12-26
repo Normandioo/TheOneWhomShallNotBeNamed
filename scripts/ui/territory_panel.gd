@@ -176,7 +176,7 @@ func _init() -> void:
 	done_button = done
 	done.icon = UiIcons.get_icon("check", 20)
 	done.custom_minimum_size = Vector2(38, 34)
-	done.tooltip_text = "Concluir: sai do modo Território (Esc)"
+	done.tooltip_text = "Concluir: sai do modo Pintar território (Esc)"
 	done.pressed.connect(func() -> void: finish_requested.emit())
 	row.add_child(done)
 

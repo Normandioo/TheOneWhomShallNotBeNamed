@@ -199,7 +199,7 @@ func _run_scene() -> void:
 		return fail("números curtos: %s" % [short])
 	var soil: Dictionary = GeneratorPanel.TEMPLATES.filter(func(t): return t[0] == "Solo de cultivo")[0][1]
 	var chips: Array = Array(GeneratorPanel.describe_rule(res.panel.generator.complete(soil)))
-	if chips != ["solo fértil", "quase plano", "até 2.000 m", "clima tropical, temperado ou continental", "2 indícios dão nota"]:
+	if chips != ["solo fértil", "quase plano", "até 2.000 m", "clima tropical, temperado ou continental", "2 sinais dão nota"]:
 		return fail("etiquetas do Solo de cultivo: %s" % [chips])
 	for t in GeneratorPanel.all_templates():
 		res.create_type(t[0])
@@ -442,7 +442,7 @@ func _run_profiles() -> void:
 	# A avaliação virou gabarito: o botão compara a regra da tela, e toda prévia já vem testada.
 	res.panel.generator.golden_requested.emit(rule, false)
 	var same: String = res.panel.generator.result.text
-	if not same.begins_with("Gabarito:") or not same.contains("mesma regra"):
+	if not same.begins_with("Minhas respostas:") or not same.contains("mesma regra"):
 		return fail("a regra avaliada contra o próprio gabarito: " + same)
 	var strict: Dictionary = JSON.parse_string(rule)
 	strict.min_score = 100
@@ -454,7 +454,7 @@ func _run_profiles() -> void:
 	if not res.panel.generator.result.text.begins_with("Teste final"):
 		return fail("o teste final usa a parte reservada: " + res.panel.generator.result.text)
 	gen.preview(rule)
-	if gen.plan == null or not res.panel.generator.result.text.begins_with("Gabarito:"):
+	if gen.plan == null or not res.panel.generator.result.text.begins_with("Minhas respostas:"):
 		return fail("a prévia deveria vir com o gabarito: " + res.panel.generator.result.text)
 	gen.discard()
 	res.set_open(false)

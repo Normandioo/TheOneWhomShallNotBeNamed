@@ -60,6 +60,32 @@ public partial class Registry
             primary key (level, tx, ty));
         """;
 
+    /// O território por data (A06): cada tile de 512 px de cada nível tem uma versão por data do mundo em que foi gravado (t = data do
+    /// acontecimento; recorded_at = quando). Tile vazio depois de ter dono grava um blob vazio. Os contornos do lápis de fronteira também
+    /// têm versão por data (territory_bounds). O estado numa data: em cada tile, a última versão até ela. As gravações de antes desta
+    /// migração não têm data e valem desde sempre.
+    const string TerritoryVersionsMigration = """
+        create table territory_version(
+            level text not null,
+            tx integer not null,
+            ty integer not null,
+            t integer not null,
+            data blob not null,
+            recorded_at integer not null default (unixepoch()),
+            primary key (level, tx, ty, t));
+        insert into territory_version(level, tx, ty, t, data) select level, tx, ty, -9223372036854775808, data from territory_tile;
+        drop table territory_tile;
+        create table territory_bounds(
+            level text not null,
+            t integer not null,
+            data blob,
+            primary key (level, t));
+        insert into territory_bounds(level, t, data) select level, -9223372036854775808, boundaries from territory_layer where boundaries is not null;
+        """;
+
+    /// A data do mundo em que se grava o mapa (o presente; Main a mantém). As camadas pintadas gravam nela.
+    public long MapNow { get; set; } = Always;
+
     // Áreas pintadas de religião, cultura, etnia, raça e idioma: cada uma é uma camada como a dos países (o que predomina em cada pixel).
     const string CulturalLayersMigration = """
         PRAGMA writable_schema = ON;
@@ -75,6 +101,14 @@ public partial class Registry
             where type = 'table' and name = 'territory_layer';
         PRAGMA writable_schema = RESET;
         """;
+
+    /// Algum tile desse nível foi gravado até a data at? (Os biomas sem versão na data são os do Gleba.)
+    public bool HasTerritoryAt(string level, long at) =>
+        Convert.ToInt64(_db.Scalar("select count(*) from territory_version where level = @0 and t <= @1", CheckLevel(level), at)) > 0;
+
+    /// As datas em que um nível mudou (a linha do tempo e os testes).
+    public long[] TerritoryDates(string level) =>
+        _db.Rows("select distinct t from territory_version where level = @0 order by t", CheckLevel(level)).Select(r => Convert.ToInt64(r[0])).ToArray();
 
     /// Há uma camada gravada desse nível? (Para não carregar uma camada vazia só para consultá-la.)
     public bool HasTerritoryLevel(string level) =>
@@ -154,30 +188,30 @@ public partial class Registry
 
     private long WriteTerritoryLevel(string level, Territory t)
     {
-        bool full = t.SyncedKey != $"{_openKey}:{level}";
+        bool full = t.SyncedKey != $"{_openKey}:{level}";  // camada que não veio deste banco: todos os tiles nesta data
         long bytes = 0;
-        _db.Run("insert into territory_layer(level, w, h, data, boundaries, saved_at) values (@4, @0, @1, @2, @3, unixepoch()) " +
-                "on conflict(level) do update set w = @0, h = @1, data = @2, boundaries = @3, saved_at = unixepoch()",
-                t.Size.X, t.Size.Y, System.Array.Empty<byte>(), t.PackBoundaries(), level);
-        if (full) _db.Run("delete from territory_tile where level = @0", level);
+        _db.Run("insert into territory_layer(level, w, h, data, boundaries, saved_at) values (@3, @0, @1, @2, null, unixepoch()) " +
+                "on conflict(level) do update set w = @0, h = @1, data = @2, boundaries = null, saved_at = unixepoch()",
+                t.Size.X, t.Size.Y, System.Array.Empty<byte>(), level);
+        _db.Run("insert into territory_bounds(level, t, data) values (@0, @1, @2) on conflict(level, t) do update set data = @2",
+                level, MapNow, t.PackBoundaries());
         foreach (var (tx, ty) in t.Tiles(onlyDirty: !full))
         {
-            var data = t.PackTile(tx, ty);
-            if (data == null)
-            {
-                if (!full) _db.Run("delete from territory_tile where level = @0 and tx = @1 and ty = @2", level, tx, ty);
-                continue;
-            }
-            _db.Run("insert into territory_tile(level, tx, ty, data) values (@0, @1, @2, @3) " +
-                    "on conflict(level, tx, ty) do update set data = @3", level, tx, ty, data);
+            var data = t.PackTile(tx, ty) ?? System.Array.Empty<byte>();  // vazio = sem dono a partir desta data
+            _db.Run("insert into territory_version(level, tx, ty, t, data) values (@0, @1, @2, @3, @4) " +
+                    "on conflict(level, tx, ty, t) do update set data = @4, recorded_at = unixepoch()", level, tx, ty, MapNow, data);
             bytes += data.Length;
         }
         return bytes;
     }
 
-    public bool LoadTerritoryLevel(string level, Territory t)
+    public bool LoadTerritoryLevel(string level, Territory t) => LoadTerritoryLevelAt(level, t, Forever);
+
+    /// A camada de um nível como estava na data at (Forever = o presente gravado). false se o nível nunca foi gravado.
+    public bool LoadTerritoryLevelAt(string level, Territory t, long at)
     {
-        var r = _db.Rows("select w, h, data, boundaries from territory_layer where level = @0", CheckLevel(level));
+        var r = _db.Rows("select w, h, data, (select data from territory_bounds where level = @0 and t <= @1 order by t desc limit 1) " +
+                         "from territory_layer where level = @0", CheckLevel(level), at);
         if (r.Count == 0) return false;
         int w = Convert.ToInt32(r[0][0]), h = Convert.ToInt32(r[0][1]);
         var legacy = (byte[])r[0][2]!;
@@ -187,8 +221,9 @@ public partial class Registry
             t.SyncedKey = null;
             return true;
         }
-        var tiles = _db.Rows("select tx, ty, data from territory_tile where level = @0", level)
-            .Select(x => (Convert.ToInt32(x[0]), Convert.ToInt32(x[1]), (byte[])x[2]!));
+        var tiles = _db.Rows("select v.tx, v.ty, v.data from territory_version v where v.level = @0 and v.t = " +
+                             "(select max(t) from territory_version where level = v.level and tx = v.tx and ty = v.ty and t <= @1)", level, at)
+            .Select(x => (Convert.ToInt32(x[0]), Convert.ToInt32(x[1]), (byte[])x[2]!)).Where(x => x.Item3.Length > 0);
         if (!t.RestoreTiles(w, h, tiles, (byte[]?)r[0][3])) return false;
         t.SyncedKey = $"{_openKey}:{level}";
         return true;

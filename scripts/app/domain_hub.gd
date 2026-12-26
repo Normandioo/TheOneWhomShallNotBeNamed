@@ -173,7 +173,7 @@ func setup(db_path: String, search_panel, sheet_panel, calendar_panel = null) ->
 	sheet.place_focus_requested.connect(focus_place)
 	sheet.distribution_added.connect(add_distribution)
 	sheet.distribution_removed.connect(func(id: int) -> void:
-		record("Apagar composição", func(): return registry.DeleteDistribution(id))
+		record("Apagar distribuição", func(): return registry.DeleteDistribution(id))
 		_reload())
 	sheet.place_edited.connect(func(place_id: int, place_name: String, kind: String, radius_km: float) -> void:
 		var p = registry.Place(place_id)
@@ -283,7 +283,7 @@ func add_distribution(place_id: int, dimension: String, exclusive: bool, complet
 	elif categories.size() != _unique(categories):
 		why = "Cada categoria entra uma vez só."
 	elif exclusive and complete and absf(sum - 100.0) > 0.01:
-		why = "Exclusivas e lista completa precisam somar 100% (somam %s%%)." % str(snappedf(sum, 0.01)).replace(".", ",")
+		why = "Com uma categoria por pessoa e lista completa, precisa somar 100% (somam %s%%)." % str(snappedf(sum, 0.01)).replace(".", ",")
 	elif exclusive and sum > 100.01:
 		why = "Categorias exclusivas não passam de 100% (somam %s%%)." % str(snappedf(sum, 0.01)).replace(".", ",")
 	if why == "":
@@ -291,10 +291,10 @@ func add_distribution(place_id: int, dimension: String, exclusive: bool, complet
 		for e in registry.EstimatesOf(_current, shown_t):
 			if int(e.place_id) == place_id and int(e.t) == shown_t:
 				denominator = int(e.id)
-		var id = record("Criar composição", func(): return registry.AddDistribution(_current, place_id, shown_t, dimension, denominator,
+		var id = record("Criar distribuição", func(): return registry.AddDistribution(_current, place_id, shown_t, dimension, denominator,
 			exclusive, complete, "media", "", PackedInt64Array(categories), PackedFloat64Array(pcts)))
 		if id == null:
-			why = "Não consegui gravar a composição (veja o log)."
+			why = "Não consegui gravar a distribuição (veja o log)."
 	if why != "":
 		sheet.show_geo_message(why)
 	else:
@@ -646,6 +646,7 @@ func set_time(t: int) -> void:
 		return
 	has_clock = true
 	shown_t = t
+	registry.FieldTime = t  # os campos da ficha valem na data mostrada
 	_pending = true
 	if _current != 0 and sheet.visible:
 		var texts := {}

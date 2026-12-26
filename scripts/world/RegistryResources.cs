@@ -77,7 +77,7 @@ public partial class Registry
         PRAGMA writable_schema = RESET;
         """;
 
-    static readonly string[] TypeColumns = { "world_id", "name", "description", "category", "unit", "rgb", "created_at", "rule" };
+    static readonly string[] TypeColumns = { "world_id", "name", "description", "category", "unit", "rgb", "created_at", "rule", "per_person", "renewable" };
     static readonly string[] OccurrenceColumns =
         { "world_id", "type_id", "name", "kind", "lat", "lon", "origin", "state", "note", "created_at", "fixed", "generation_id", "gen_lat", "gen_lon", "gen_km", "reserve",
           "grade", "depth_m", "access", "renewal", "reserve_policy", "valid_from", "valid_to" };
@@ -128,7 +128,7 @@ public partial class Registry
     public Array<Dictionary> ResourceTypes(string text) =>
         new(_db.Rows("""
                 select t.id, t.name, t.description, t.category, t.unit, t.rgb,
-                       (select count(*) from resource_occurrence o where o.type_id = t.id)
+                       (select count(*) from resource_occurrence o where o.type_id = t.id), coalesce(t.per_person, 1), t.renewable
                 from resource_type t order by t.name collate nocase, t.id
                 """)
             .Where(r => Matches(Str(r[1]), text))
@@ -136,6 +136,7 @@ public partial class Registry
             {
                 ["id"] = Convert.ToInt64(r[0]), ["name"] = Str(r[1]), ["description"] = Str(r[2]), ["category"] = Str(r[3]),
                 ["unit"] = Str(r[4]), ["rgb"] = Convert.ToInt64(r[5]), ["count"] = Convert.ToInt64(r[6]),
+                ["per_person"] = Convert.ToDouble(r[7]), ["renewable"] = IsRenewable(Str(r[3]), r[8]),
             }));
 
     // ---- ocorrências ----

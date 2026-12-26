@@ -69,13 +69,13 @@ func _init(radius_km: float, strength_m: float, roughness_value := 0.5) -> void:
 	_navigate = _mode("Navegar", "navigate", "Navegar: girar, aproximar e selecionar · V")
 	_navigate.button_pressed = true
 	_navigate.pressed.connect(func() -> void: tool_selected.emit(NAVIGATE))
-	_territory_toggle = _mode("Território", "territory", "Território: pintar o país, a subdivisão ou a área selecionada · T")
+	_territory_toggle = _mode("Pintar território", "territory", "Pintar território: o país, a subdivisão ou a área selecionada · T")
 	_territory_toggle.toggled.connect(func(open: bool) -> void:
 		if open:
 			territory_requested.emit()
 		else:
 			tool_selected.emit(NAVIGATE))
-	_terrain_toggle = _mode("Relevo", "relief", "Relevo: esculpir montanhas, vales e erosão · R")
+	_terrain_toggle = _mode("Esculpir relevo", "relief", "Esculpir relevo: montanhas, vales e erosão · R")
 	_terrain_toggle.toggled.connect(func(open: bool) -> void:
 		if open:
 			tool_selected.emit(0)
@@ -85,7 +85,7 @@ func _init(radius_km: float, strength_m: float, roughness_value := 0.5) -> void:
 	_undo = _icon_button("undo", "Desfazer", undo_requested)
 	_redo = _icon_button("redo", "Refazer", redo_requested)
 	_workspace.add_child(VSeparator.new())
-	flat_toggle = _mode("Plano", "world", "Mapa plano: as mesmas camadas, cadastros e coordenadas num mapa equiretangular · M")
+	flat_toggle = _mode("Mapa plano", "world", "Mapa plano: as mesmas camadas, cadastros e coordenadas num mapa equiretangular · M")
 	flat_toggle.toggled.connect(flat_toggled.emit)
 	ruler_toggle = _mode("Medir", "border", "Régua: clique nos pontos para medir a distância pela superfície · Esc encerra")
 	ruler_toggle.toggled.connect(ruler_toggled.emit)
@@ -131,7 +131,7 @@ func _build_world_block() -> void:
 	search.pressed.connect(func() -> void: search_requested.emit())
 	row.add_child(search)
 	var registry := Button.new()
-	registry.text = "Registros"
+	registry.text = "Lista geral"
 	registry.tooltip_text = "Todos os cadastros do mundo, por tipo · O"
 	registry.pressed.connect(func() -> void: registry_requested.emit())
 	row.add_child(registry)

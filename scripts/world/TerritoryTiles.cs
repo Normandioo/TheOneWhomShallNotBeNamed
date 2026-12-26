@@ -63,6 +63,9 @@ public partial class Territory
         return ms.ToArray();
     }
 
+    /// Esvazia a camada (nenhum dono, nenhum contorno), sem criar edição: a consulta a uma data antes da primeira gravação.
+    public void Clear() => RestoreTiles(Size.X, Size.Y, Array.Empty<(int, int, byte[])>(), null);
+
     /// Monta a camada a partir dos tiles gravados (os que faltam são sem dono). Recusa outra grade. Não cria edição.
     internal bool RestoreTiles(int w, int h, IEnumerable<(int Tx, int Ty, byte[] Data)> tiles, byte[]? boundaries)
     {

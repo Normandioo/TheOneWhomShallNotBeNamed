@@ -6,24 +6,21 @@ using Godot.Collections;
 
 namespace Evron;
 
-/// Produção (etapa 3 do plano de recursos): povoados com trabalhadores, capacidades e estoque; receitas e atividades. A cada mês do
-/// calendário cada povoado produz o que dá com o trabalho, a prática, os insumos, as instalações e a reserva ao alcance. Contratos em
-/// docs/recursos/contratos.md.
+/// Produção: povoados com trabalhadores e estoque. A cada mês do calendário cada pessoa posta num bem produz o que o bem diz
+/// (resource_type.per_person, na unidade dele). Quem está em cada bem vem dos perfis (RegistryProfiles.cs) e, como exceção, de
+/// atividades postas à mão. Não há receitas nem insumos. Contratos em docs/recursos/contratos.md.
 ///
-/// · Os bens são os tipos de recurso (resource_type), cada um com a sua unidade. Receita e estoque usam a unidade do bem: não há conversão.
-/// · Estoque = soma das movimentações (stock_movement). Nunca fica negativo: a produção só consome o que existe, e retirar mais do
-///   que há é recusado. O estoque numa data é a soma até ela.
-/// · Reserva de uma ocorrência = a quantidade do autor − o extraído + o que se renovou (occurrence_state). Sem quantidade, a
-///   ocorrência é narrativa: não dá para extrair dela. A política do autor pode repor a reserva (magia) ou bloqueá-la.
-/// · Capacidade: a receita pode exigir que o povoado saiba algo (capability); a prática (1 a 100%) multiplica o rendimento do trabalho.
-/// · Requisito: a receita pode exigir um bem no estoque que NÃO é gasto (forno, ferramenta): cada unidade permite N ciclos por mês.
-/// · Insumos alternativos: insumos com o mesmo grupo (> 0) se substituem, gastos na ordem em que foram dados.
+/// · Os bens são os tipos de recurso (resource_type). Fabricado (categoria manufatura): produzido em qualquer povoado.
+///   Da natureza: precisa de uma ocorrência do bem ao alcance. Renovável (por padrão vegetação e animal): ela nunca acaba.
+///   Não renovável (mineral e sem categoria): precisa de quantidade, e a produção a gasta.
+/// · Estoque = soma das movimentações (stock_movement). Nunca fica negativo.
+/// · Reserva de uma ocorrência = a quantidade do autor − o extraído + o que se renovou (occurrence_state). A política do autor
+///   pode repor a reserva (magia) ou bloqueá-la.
 /// · O mês processado fica registrado (production_run) na MESMA transação dos estoques e da renovação: o mesmo mês não roda duas vezes.
-/// · Configuração e intervenções NÃO têm desfazer: as movimentações são histórico. As referências a bens e receitas não têm chave
-///   estrangeira: um bem que deixou de existir para a atividade, com aviso.
+/// · Configuração e intervenções NÃO têm desfazer: as movimentações são histórico.
 public partial class Registry
 {
-    public const string ProductionEngine = "producao-2";  // 2: capacidades, requisitos, alternativas, renovação, validade e política
+    public const string ProductionEngine = "producao-3";  // 3: sem receitas: pessoas × produção do bem
     const double Eps = 1e-9;
 
     const string ProductionMigration = """
@@ -88,6 +85,100 @@ public partial class Registry
             note text not null,
             primary key (run_id, activity_id));
         """;
+
+    // As receitas saem: o perfil passa a listar bens, a atividade aponta para o bem e cada bem diz quanto uma pessoa produz por mês
+    // (convertido da primeira receita dele: saída × 30 ÷ pessoas-dia). Duas atividades do mesmo bem viram uma. Saem também as
+    // capacidades, que só serviam às receitas. A cópia do mundo feita antes de migrar guarda tudo o que saiu.
+    const string NoRecipesMigration = """
+        alter table resource_type add column per_person real check (per_person is null or per_person > 0);
+        alter table resource_type add column renewable integer check (renewable is null or renewable in (0, 1));
+        update resource_type set per_person =
+            (select r.output_qty * 30.0 / r.labor_days from recipe r where r.output_id = resource_type.id order by r.id limit 1);
+        create table profile_good(
+            profile_id integer not null references profile(id),
+            good_id integer not null,
+            weight real not null check (weight > 0),
+            primary key (profile_id, good_id));
+        insert into profile_good
+            select x.profile_id, r.output_id, sum(x.weight) from profile_recipe x join recipe r on r.id = x.recipe_id group by 1, 2;
+        create table activity_new(
+            id integer primary key autoincrement,
+            settlement_id integer not null references settlement(id),
+            good_id integer not null,
+            workers integer not null check (workers >= 0),
+            position integer not null,
+            profile_id integer references profile(id));
+        insert into activity_new
+            select min(a.id), a.settlement_id, r.output_id, sum(a.workers), min(a.position), min(a.profile_id)
+            from activity a join recipe r on r.id = a.recipe_id group by a.settlement_id, r.output_id, a.profile_id is null;
+        -- o resultado de um mês aponta para o id da atividade: um id antigo não pode voltar em outra
+        delete from sqlite_sequence where name = 'activity_new';
+        insert into sqlite_sequence select 'activity_new', seq from sqlite_sequence where name = 'activity';
+        drop table activity;
+        alter table activity_new rename to activity;
+        create index activity_settlement on activity(settlement_id, position);
+        drop table profile_recipe;
+        drop table recipe_requirement;
+        drop table recipe_input;
+        drop table recipe;
+        drop table settlement_capability;
+        drop table capability;
+        """;
+
+    // Toda cidade tem economia: a linha em settlement é criada sozinha (SyncCityEconomies). Os trabalhadores seguem a % padrão do
+    // mundo, a % própria da cidade (work_pct) ou um número digitado (work_manual = 1, como eram os povoados de antes). O gatilho solta o
+    // vínculo quando a cidade é apagada, inclusive por um desfazer.
+    const string CityEconomyMigration = """
+        alter table settlement add column work_manual integer not null default 1;
+        update settlement set work_manual = 0 where work_pct is not null;
+        create table economy_setting(key text primary key, value real not null);
+        create trigger place_gone before delete on place begin update settlement set place_id = null where place_id = old.id; end;
+        """;
+
+    /// Quanto da população trabalha nas cidades sem escolha própria, em %. 0 até o autor definir.
+    public double WorldWorkShare() => Convert.ToDouble(_db.Scalar("select coalesce((select value from economy_setting where key = 'work_pct'), 0)"));
+
+    public void SetWorldWorkShare(double pct)
+    {
+        if (!(pct >= 0 && pct <= 100)) throw new ArgumentException("a parte que trabalha vai de 0 a 100%");
+        _db.Run("insert into economy_setting(key, value) values ('work_pct', @0) on conflict(key) do update set value = @0", pct);
+    }
+
+    /// Põe em dia a economia das cidades no instante t: cria a de quem não tem, tira a de uma cidade que deixou de existir sem nada
+    /// nela, e refaz os trabalhadores de quem segue uma % da população.
+    public void SyncCityEconomies(long t) => _db.Tx(() =>
+    {
+        _db.Run("""
+            delete from settlement where place_id is null and work_manual = 0
+                and not exists (select 1 from activity a where a.settlement_id = settlement.id)
+                and not exists (select 1 from settlement_profile x where x.settlement_id = settlement.id)
+                and not exists (select 1 from stock_movement m where m.settlement_id = settlement.id)
+            """);
+        _db.Run("""
+            insert into settlement(name, lat, lon, workers, place_id, work_manual)
+                select p.name, p.lat, p.lon, 0, p.id, 0 from place p
+                where p.kind = 'assentamento' and not exists (select 1 from settlement s where s.place_id = p.id)
+            """);
+        double world = WorldWorkShare();
+        foreach (var r in _db.Rows("""
+            select s.id, s.workers, coalesce(s.work_pct, @1),
+                   (select x.low from population_estimate x where x.place_id = s.place_id and x.t <= @0 and x.level is null and x.low = x.high
+                    order by x.t desc, x.id desc limit 1)
+            from settlement s where s.work_manual = 0
+            """, t, world))
+        {
+            if (r[3] == null) continue;  // sem população não há de onde tirar o número
+            long workers = (long)Math.Round(Convert.ToDouble(r[3]) * Convert.ToDouble(r[2]) / 100.0);
+            if (workers != Convert.ToInt64(r[1])) _db.Run("update settlement set workers = @0 where id = @1", workers, r[0]);
+        }
+        return 0;
+    });
+
+    /// A cidade volta a seguir a % padrão do mundo.
+    public void FollowWorldShare(long id)
+    {
+        if (_db.Run("update settlement set work_manual = 0, work_pct = null where id = @0", id) == 0) throw new ArgumentException($"a cidade {id} não existe");
+    }
 
     // ---- povoados ----
 
@@ -154,17 +245,17 @@ public partial class Registry
         _db.Tx(() =>
         {
             if (_db.Run("update settlement set name = @0, workers = @1, reach_km = @2 where id = @3", name, workers, reachKm, id) == 0)
-                throw new ArgumentException($"povoado {id} não existe");
+                throw new ArgumentException($"a cidade {id} não existe");
             return _db.Run("update place set name = @0 where id = (select place_id from settlement where id = @1)", name, id);
         });
     }
 
-    /// A parte da população que trabalha, em % (NaN = sem: os trabalhadores foram digitados direto). Só lembra a escolha do autor.
+    /// A % própria da cidade (NaN = não segue %: os trabalhadores são o número digitado).
     public void SetSettlementShare(long id, double pct)
     {
         if (!double.IsNaN(pct) && !(pct >= 0 && pct <= 100)) throw new ArgumentException("a parte que trabalha vai de 0 a 100%");
-        if (_db.Run("update settlement set work_pct = @0 where id = @1", double.IsNaN(pct) ? null : pct, id) == 0)
-            throw new ArgumentException($"povoado {id} não existe");
+        if (_db.Run("update settlement set work_pct = @0, work_manual = @1 where id = @2", double.IsNaN(pct) ? null : pct, double.IsNaN(pct) ? 1 : 0, id) == 0)
+            throw new ArgumentException($"a cidade {id} não existe");
     }
 
     /// Move o povoado e a cidade dele (são o mesmo lugar).
@@ -173,7 +264,7 @@ public partial class Registry
         CheckPoint(lat, lon);
         _db.Tx(() =>
         {
-            if (_db.Run("update settlement set lat = @0, lon = @1 where id = @2", lat, lon, id) == 0) throw new ArgumentException($"povoado {id} não existe");
+            if (_db.Run("update settlement set lat = @0, lon = @1 where id = @2", lat, lon, id) == 0) throw new ArgumentException($"a cidade {id} não existe");
             return _db.Run("update place set lat = @0, lon = @1 where id = (select place_id from settlement where id = @2)", lat, lon, id);
         });
     }
@@ -182,13 +273,13 @@ public partial class Registry
     public void DeleteSettlement(long id)
     {
         if (Convert.ToInt64(_db.Scalar("select count(*) from stock_movement where settlement_id = @0", id)) > 0)
-            throw new ArgumentException("este povoado já tem histórico de estoque e não pode ser excluído");
+            throw new ArgumentException("esta cidade já tem histórico de estoque e não pode ser excluída");
         _db.Tx(() =>
         {
             var place = _db.Scalar("select place_id from settlement where id = @0", id);
             _db.Run("delete from activity where settlement_id = @0", id);
-            _db.Run("delete from settlement_capability where settlement_id = @0", id);
-            if (_db.Run("delete from settlement where id = @0", id) == 0) throw new ArgumentException($"povoado {id} não existe");
+            _db.Run("delete from settlement_profile where settlement_id = @0", id);
+            if (_db.Run("delete from settlement where id = @0", id) == 0) throw new ArgumentException($"a cidade {id} não existe");
             // A cidade fica se a ficha de alguém a usa; criada só para este povoado, sai junto.
             if (place != null) _db.Run("""
                 delete from place where id = @0 and not exists (select 1 from presence where place_id = @0)
@@ -206,7 +297,8 @@ public partial class Registry
             select s.id, s.name, s.lat, s.lon, s.workers, s.reach_km, coalesce((select sum(a.workers) from activity a where a.settlement_id = s.id), 0),
                    coalesce(s.place_id, 0), s.work_pct,
                    (select x.low from population_estimate x where x.place_id = s.place_id and x.t <= @0 and x.level is null and x.low = x.high
-                    order by x.t desc, x.id desc limit 1)
+                    order by x.t desc, x.id desc limit 1),
+                   s.work_manual, (select count(*) from settlement_profile x where x.settlement_id = s.id)
             from settlement s order by s.name collate nocase, s.id
             """, t).Select(r => new Dictionary
         {
@@ -214,194 +306,12 @@ public partial class Registry
             ["workers"] = Convert.ToInt64(r[4]), ["reach_km"] = Convert.ToDouble(r[5]), ["assigned"] = Convert.ToInt64(r[6]),
             ["place_id"] = Convert.ToInt64(r[7]), ["work_pct"] = r[8] == null ? double.NaN : Convert.ToDouble(r[8]),
             ["population"] = r[9] == null ? double.NaN : Convert.ToDouble(r[9]),
+            ["follows_world"] = Convert.ToInt64(r[10]) == 0 && r[8] == null, ["profiles"] = Convert.ToInt64(r[11]),
         }));
 
-    // ---- capacidades ----
-
-    /// Cria uma capacidade (o que alguém sabe fazer: "Fundir bronze", "Forjar ferro"). O mesmo nome devolve a que já existe.
-    public long CreateCapability(string name)
-    {
-        name = Clean(name);
-        // Sem diferenciar maiúsculas também nas letras acentuadas (o "nocase" do SQLite só dobra as sem acento).
-        var same = _db.Rows("select id, name from capability").FirstOrDefault(r =>
-            System.Globalization.CultureInfo.InvariantCulture.CompareInfo.Compare(Str(r[1]), name, System.Globalization.CompareOptions.IgnoreCase) == 0);
-        return same != null ? Convert.ToInt64(same[0]) : _db.Insert("insert into capability(name) values (@0)", name);
-    }
-
-    /// {id, name, users (quantos povoados sabem)}.
-    public Array<Dictionary> Capabilities() => new(_db.Rows("""
-        select c.id, c.name, (select count(*) from settlement_capability s where s.capability_id = c.id) from capability c order by c.name collate nocase
-        """).Select(r => new Dictionary { ["id"] = Convert.ToInt64(r[0]), ["name"] = Str(r[1]), ["users"] = Convert.ToInt64(r[2]) }));
-
-    /// O povoado sabe a capacidade com essa prática (1 a 100). 0 tira.
-    public void SetSettlementCapability(long settlementId, long capabilityId, long proficiency)
-    {
-        if (proficiency < 0 || proficiency > 100) throw new ArgumentException("a prática vai de 0 a 100");
-        if (_db.Scalar("select 1 from capability where id = @0", capabilityId) == null) throw new ArgumentException("a capacidade não existe");
-        if (_db.Scalar("select 1 from settlement where id = @0", settlementId) == null) throw new ArgumentException("o povoado não existe");
-        if (proficiency == 0) _db.Run("delete from settlement_capability where settlement_id = @0 and capability_id = @1", settlementId, capabilityId);
-        else _db.Run("insert into settlement_capability(settlement_id, capability_id, proficiency) values (@0, @1, @2) " +
-                     "on conflict(settlement_id, capability_id) do update set proficiency = @2", settlementId, capabilityId, proficiency);
-    }
-
-    /// {capability_id, name, proficiency} do povoado.
-    public Array<Dictionary> SettlementCapabilities(long settlementId) => new(_db.Rows("""
-        select c.id, c.name, s.proficiency from settlement_capability s join capability c on c.id = s.capability_id
-        where s.settlement_id = @0 order by c.name collate nocase
-        """, settlementId).Select(r => new Dictionary { ["capability_id"] = Convert.ToInt64(r[0]), ["name"] = Str(r[1]), ["proficiency"] = Convert.ToInt64(r[2]) }));
-
-    /// Exclui uma capacidade que nenhuma receita exige (tira-a dos povoados que a sabiam).
-    public void DeleteCapability(long id)
-    {
-        if (_db.Scalar("select 1 from recipe where capability_id = @0", id) != null) throw new ArgumentException("há receitas que exigem esta capacidade");
-        _db.Tx(() =>
-        {
-            _db.Run("delete from settlement_capability where capability_id = @0", id);
-            return _db.Run("delete from capability where id = @0", id);
-        });
-    }
-
-    // ---- receitas ----
-
-    /// inputs: good0, qty0, good1, qty1, ... Extração: a saída sai de uma ocorrência do próprio bem ao alcance do povoado.
-    public long CreateRecipe(string name, string kind, long outputId, double outputQty, double laborDays, double[] inputs)
-    {
-        name = Clean(name);
-        var pairs = CheckRecipe(kind, outputId, outputQty, laborDays, inputs);
-        return _db.Tx(() =>
-        {
-            long id = _db.Insert("insert into recipe(name, kind, output_id, output_qty, labor_days) values (@0, @1, @2, @3, @4)",
-                name, kind, outputId, outputQty, laborDays);
-            foreach (var (good, qty) in pairs) _db.Run("insert into recipe_input(recipe_id, good_id, qty) values (@0, @1, @2)", id, good, qty);
-            return id;
-        });
-    }
-
-    public void UpdateRecipe(long id, string name, string kind, long outputId, double outputQty, double laborDays, double[] inputs)
-    {
-        name = Clean(name);
-        var pairs = CheckRecipe(kind, outputId, outputQty, laborDays, inputs);
-        _db.Tx(() =>
-        {
-            if (_db.Run("update recipe set name = @0, kind = @1, output_id = @2, output_qty = @3, labor_days = @4 where id = @5",
-                    name, kind, outputId, outputQty, laborDays, id) == 0) throw new ArgumentException($"receita {id} não existe");
-            _db.Run("delete from recipe_input where recipe_id = @0", id);
-            foreach (var (good, qty) in pairs) _db.Run("insert into recipe_input(recipe_id, good_id, qty) values (@0, @1, @2)", id, good, qty);
-            return 0;
-        });
-    }
-
-    /// O resto da receita: a capacidade exigida (0 = nenhuma), os requisitos (bem, ciclos por unidade por mês; não são gastos) e os
-    /// grupos de insumos alternativos (bem, grupo; mesmo grupo > 0 = um substitui o outro, na ordem dada).
-    public void SetRecipeExtras(long id, long capabilityId, double[] requirements, double[] groups)
-    {
-        if (capabilityId != 0 && _db.Scalar("select 1 from capability where id = @0", capabilityId) == null) throw new ArgumentException("a capacidade não existe");
-        if (requirements.Length % 2 != 0 || groups.Length % 2 != 0) throw new ArgumentException("os requisitos e os grupos vêm em pares");
-        var output = _db.Scalar("select output_id from recipe where id = @0", id) ?? throw new ArgumentException($"receita {id} não existe");
-        var reqs = new List<(long, double)>();
-        for (int i = 0; i < requirements.Length; i += 2)
-        {
-            long good = (long)requirements[i];
-            if (good != requirements[i] || !GoodExists(good)) throw new ArgumentException("um requisito não existe");
-            if (good == Convert.ToInt64(output)) throw new ArgumentException("o bem produzido não pode ser requisito da própria receita");
-            if (!(requirements[i + 1] > 0 && double.IsFinite(requirements[i + 1]))) throw new ArgumentException("os ciclos por unidade têm de ser maiores que zero");
-            if (reqs.Any(r => r.Item1 == good)) throw new ArgumentException("o mesmo requisito aparece duas vezes");
-            reqs.Add((good, requirements[i + 1]));
-        }
-        _db.Tx(() =>
-        {
-            _db.Run("update recipe set capability_id = @0 where id = @1", capabilityId == 0 ? null : capabilityId, id);
-            _db.Run("delete from recipe_requirement where recipe_id = @0", id);
-            foreach (var (good, cycles) in reqs) _db.Run("insert into recipe_requirement(recipe_id, good_id, cycles) values (@0, @1, @2)", id, good, cycles);
-            _db.Run("update recipe_input set alt_group = 0 where recipe_id = @0", id);
-            for (int i = 0; i < groups.Length; i += 2)
-                if (_db.Run("update recipe_input set alt_group = @0 where recipe_id = @1 and good_id = @2", (long)groups[i + 1], id, (long)groups[i]) == 0)
-                    throw new ArgumentException("o grupo cita um insumo que a receita não tem");
-            return 0;
-        });
-    }
-
-    List<(long Good, double Qty)> CheckRecipe(string kind, long outputId, double outputQty, double laborDays, double[] inputs)
-    {
-        if (kind is not ("extracao" or "fabricacao")) throw new ArgumentException("a receita é de extração ou de fabricação");
-        if (!GoodExists(outputId)) throw new ArgumentException("o bem produzido não existe");
-        if (!(outputQty > 0 && double.IsFinite(outputQty))) throw new ArgumentException("a quantidade produzida tem de ser maior que zero");
-        if (!(laborDays > 0 && double.IsFinite(laborDays))) throw new ArgumentException("o trabalho por ciclo tem de ser maior que zero");
-        if (inputs.Length % 2 != 0) throw new ArgumentException("os insumos vêm em pares (bem, quantidade)");
-        var pairs = new List<(long, double)>();
-        for (int i = 0; i < inputs.Length; i += 2)
-        {
-            long good = (long)inputs[i];
-            double qty = inputs[i + 1];
-            if (good != inputs[i] || !GoodExists(good)) throw new ArgumentException("um insumo não existe");
-            if (good == outputId) throw new ArgumentException("um bem não pode ser insumo da própria receita");
-            if (!(qty > 0 && double.IsFinite(qty))) throw new ArgumentException("a quantidade de cada insumo tem de ser maior que zero");
-            if (pairs.Any(p => p.Item1 == good)) throw new ArgumentException("o mesmo insumo aparece duas vezes");
-            pairs.Add((good, qty));
-        }
-        return pairs;
-    }
+    // ---- bens ----
 
     bool GoodExists(long id) => _db.Scalar("select 1 from resource_type where id = @0", id) != null;
-
-    /// Exclui uma receita que nenhuma atividade usa.
-    public void DeleteRecipe(long id)
-    {
-        if (Convert.ToInt64(_db.Scalar("select count(*) from activity where recipe_id = @0", id)) > 0)
-            throw new ArgumentException("há atividades usando esta receita: tire-as antes");
-        _db.Tx(() =>
-        {
-            _db.Run("delete from recipe_input where recipe_id = @0", id);
-            _db.Run("delete from recipe_requirement where recipe_id = @0", id);
-            return _db.Run("delete from recipe where id = @0", id);
-        });
-    }
-
-    /// {id, name, kind, output_id, output_qty, labor_days, capability_id, capability, inputs: [{good_id, qty, group}],
-    /// requirements: [{good_id, cycles}], text (a receita em palavras), ok}.
-    public Array<Dictionary> Recipes()
-    {
-        var goods = GoodNames();
-        var caps = _db.Rows("select id, name from capability").ToDictionary(r => Convert.ToInt64(r[0]), r => Str(r[1]));
-        var inputs = _db.Rows("select recipe_id, good_id, qty, alt_group from recipe_input order by recipe_id, rowid")
-            .GroupBy(r => Convert.ToInt64(r[0])).ToDictionary(g => g.Key, g => g.Select(r => (Good: Convert.ToInt64(r[1]), Qty: Convert.ToDouble(r[2]), Group: Convert.ToInt64(r[3]))).ToList());
-        var reqs = _db.Rows("select recipe_id, good_id, cycles from recipe_requirement order by recipe_id, rowid")
-            .GroupBy(r => Convert.ToInt64(r[0])).ToDictionary(g => g.Key, g => g.Select(r => (Good: Convert.ToInt64(r[1]), Cycles: Convert.ToDouble(r[2]))).ToList());
-        return new(_db.Rows("select id, name, kind, output_id, output_qty, labor_days, capability_id from recipe order by name collate nocase, id").Select(r =>
-        {
-            long id = Convert.ToInt64(r[0]), output = Convert.ToInt64(r[3]);
-            long cap = r[6] == null ? 0 : Convert.ToInt64(r[6]);
-            var ins = inputs.GetValueOrDefault(id) ?? new();
-            var rqs = reqs.GetValueOrDefault(id) ?? new();
-            var inList = new Godot.Collections.Array();
-            foreach (var (good, qty, group) in ins) inList.Add(new Dictionary { ["good_id"] = good, ["qty"] = qty, ["group"] = group });
-            var reqList = new Godot.Collections.Array();
-            foreach (var (good, cycles) in rqs) reqList.Add(new Dictionary { ["good_id"] = good, ["cycles"] = cycles });
-            bool ok = goods.ContainsKey(output) && ins.All(i => goods.ContainsKey(i.Good)) && rqs.All(q => goods.ContainsKey(q.Good)) && (cap == 0 || caps.ContainsKey(cap));
-            return new Dictionary
-            {
-                ["id"] = id, ["name"] = Str(r[1]), ["kind"] = Str(r[2]), ["output_id"] = output, ["output_qty"] = Convert.ToDouble(r[4]),
-                ["labor_days"] = Convert.ToDouble(r[5]), ["capability_id"] = cap, ["capability"] = caps.GetValueOrDefault(cap, ""),
-                ["inputs"] = inList, ["requirements"] = reqList, ["ok"] = ok,
-                ["text"] = RecipeText(Str(r[2]), output, Convert.ToDouble(r[4]), Convert.ToDouble(r[5]), ins, rqs, caps.GetValueOrDefault(cap, ""), goods),
-            };
-        }));
-    }
-
-    static string RecipeText(string kind, long output, double qty, double labor, List<(long Good, double Qty, long Group)> inputs,
-        List<(long Good, double Cycles)> reqs, string capability, System.Collections.Generic.Dictionary<long, (string Name, string Unit)> goods)
-    {
-        string Amount(long good, double q) => goods.TryGetValue(good, out var g) ? $"{Num(q)}{(g.Unit != "" ? " " + g.Unit : "")} de {g.Name}" : $"{Num(q)} de (bem que não existe mais)";
-        string GoodName(long good) => goods.TryGetValue(good, out var g) ? g.Name : "(bem que não existe mais)";
-        var parts = new List<string> { $"{Num(labor)} pessoas-dia" };
-        foreach (var group in inputs.GroupBy(i => i.Group == 0 ? -inputs.IndexOf(i) - 1 : i.Group))
-            parts.Add(string.Join(" ou ", group.Select(i => Amount(i.Good, i.Qty))));
-        string text = string.Join(" e ", parts) + $" → {Amount(output, qty)}";
-        if (kind == "extracao") text += " (tirado de uma ocorrência ao alcance)";
-        if (capability != "") text += $"; exige saber {capability}";
-        if (reqs.Count > 0) text += "; precisa ter " + string.Join(", ", reqs.Select(q => $"{GoodName(q.Good)} (cada um dá {Num(q.Cycles)} vezes por mês)"));
-        return text;
-    }
 
     static string Num(double v) => Math.Abs(v - Math.Round(v)) < 1e-9 ? Math.Round(v).ToString("#,0", Pt) : v.ToString("#,0.##", Pt);
 
@@ -410,21 +320,46 @@ public partial class Registry
     System.Collections.Generic.Dictionary<long, (string Name, string Unit)> GoodNames() =>
         _db.Rows("select id, name, coalesce(unit, '') from resource_type").ToDictionary(r => Convert.ToInt64(r[0]), r => (Str(r[1]), Str(r[2])));
 
+    sealed record Good(string Name, string Unit, bool Made, bool Renewable, double PerPerson);
+
+    System.Collections.Generic.Dictionary<long, Good> GoodsById() =>
+        _db.Rows("select id, name, coalesce(unit, ''), coalesce(category, ''), renewable, coalesce(per_person, 1) from resource_type")
+            .ToDictionary(r => Convert.ToInt64(r[0]), r => new Good(Str(r[1]), Str(r[2]), Str(r[3]) == "manufatura",
+                IsRenewable(Str(r[3]), r[4]), Convert.ToDouble(r[5])));
+
+    /// Sem escolha do autor, a categoria decide: vegetação e animal se renovam; mineral (e sem categoria) acaba.
+    static bool IsRenewable(string category, object? chosen) => chosen != null ? Convert.ToInt64(chosen) == 1 : category is "vegetal" or "animal";
+
+    /// Quanto uma pessoa produz do bem por mês (na unidade dele) e se o recurso é renovável.
+    public ResourceEdit SetGoodProduction(long id, double perPerson, bool renewable)
+    {
+        if (!(perPerson > 0 && double.IsFinite(perPerson))) throw new ArgumentException("cada pessoa produz uma quantidade maior que zero");
+        return Change("resource_type", TypeColumns, id, () => _db.Run("update resource_type set per_person = @0, renewable = @1 where id = @2",
+            perPerson, renewable ? 1 : 0, id));
+    }
+
     // ---- atividades ----
 
-    /// Põe trabalhadores numa receita. Recusa passar do total de trabalhadores do povoado (um trabalhador não fica em duas atividades).
-    public long AddActivity(long settlementId, long recipeId, long workers)
+    /// Põe gente à mão num bem (soma à atividade à mão que já houver dele). Recusa passar do total de trabalhadores do povoado.
+    public long AddActivity(long settlementId, long goodId, long workers)
     {
-        if (_db.Scalar("select 1 from recipe where id = @0", recipeId) == null) throw new ArgumentException("a receita não existe");
+        if (!GoodExists(goodId)) throw new ArgumentException("o produto não existe");
+        var have = _db.Rows("select id, workers from activity where settlement_id = @0 and good_id = @1 and profile_id is null", settlementId, goodId);
+        if (have.Count > 0)
+        {
+            long id = Convert.ToInt64(have[0][0]);
+            SetActivityWorkers(id, Convert.ToInt64(have[0][1]) + workers);
+            return id;
+        }
         CheckWorkers(settlementId, 0, workers);
-        long position = Convert.ToInt64(_db.Scalar("select coalesce(max(position), 0) + 1 from activity where settlement_id = @0", settlementId));
-        return _db.Insert("insert into activity(settlement_id, recipe_id, workers, position) values (@0, @1, @2, @3)", settlementId, recipeId, workers, position);
+        long position = Convert.ToInt64(_db.Scalar("select coalesce(max(position), 0) + 1 from activity where settlement_id = @0 and profile_id is null", settlementId));
+        return _db.Insert("insert into activity(settlement_id, good_id, workers, position) values (@0, @1, @2, @3)", settlementId, goodId, workers, position);
     }
 
     public void SetActivityWorkers(long id, long workers)
     {
         var r = _db.Rows("select settlement_id from activity where id = @0", id);
-        if (r.Count == 0) throw new ArgumentException($"atividade {id} não existe");
+        if (r.Count == 0) throw new ArgumentException($"a produção {id} não existe");
         CheckWorkers(Convert.ToInt64(r[0][0]), id, workers);
         _db.Run("update activity set workers = @0 where id = @1", workers, id);
     }
@@ -432,101 +367,76 @@ public partial class Registry
     void CheckWorkers(long settlementId, long exceptActivity, long workers)
     {
         if (workers < 0) throw new ArgumentException("trabalhadores não podem ser negativos");
-        var s = _db.Rows("select workers, coalesce((select sum(workers) from activity where settlement_id = @0 and id <> @1), 0) from settlement where id = @0",
+        // Só as atividades à mão disputam a gente: as dos perfis ficam com o que sobra (DistributeWorkers).
+        var s = _db.Rows("select workers, coalesce((select sum(workers) from activity where settlement_id = @0 and id <> @1 and profile_id is null), 0) from settlement where id = @0",
             settlementId, exceptActivity);
-        if (s.Count == 0) throw new ArgumentException("o povoado não existe");
+        if (s.Count == 0) throw new ArgumentException("a cidade não existe");
         long free = Convert.ToInt64(s[0][0]) - Convert.ToInt64(s[0][1]);
-        if (workers > free) throw new ArgumentException($"só há {Math.Max(free, 0)} trabalhadores livres neste povoado");
-    }
-
-    /// Sobe a atividade uma posição: as de cima ficam primeiro com os trabalhadores e os insumos do mês.
-    public void MoveActivityUp(long id)
-    {
-        _db.Tx(() =>
-        {
-            var me = _db.Rows("select settlement_id, position from activity where id = @0", id);
-            if (me.Count == 0) throw new ArgumentException($"atividade {id} não existe");
-            var above = _db.Rows("select id, position from activity where settlement_id = @0 and position < @1 order by position desc limit 1", me[0][0], me[0][1]);
-            if (above.Count == 0) return 0;
-            _db.Run("update activity set position = @0 where id = @1", above[0][1], id);
-            return _db.Run("update activity set position = @0 where id = @1", me[0][1], above[0][0]);
-        });
-    }
-
-    /// Leva a atividade para a posição index (0 = a primeira) na ordem do povoado: é o arrastar da tela.
-    public void MoveActivityTo(long id, long index)
-    {
-        _db.Tx(() =>
-        {
-            var me = _db.Rows("select settlement_id from activity where id = @0", id);
-            if (me.Count == 0) throw new ArgumentException($"atividade {id} não existe");
-            var order = _db.Rows("select id from activity where settlement_id = @0 and id <> @1 order by position, id", me[0][0], id)
-                .Select(r => Convert.ToInt64(r[0])).ToList();
-            order.Insert((int)Math.Clamp(index, 0, order.Count), id);
-            for (int i = 0; i < order.Count; i++) _db.Run("update activity set position = @0 where id = @1", i + 1, order[i]);
-            return 0;
-        });
+        if (workers > free) throw new ArgumentException($"só há {Math.Max(free, 0)} pessoas sem ocupação nesta cidade");
     }
 
     public void DeleteActivity(long id) => _db.Run("delete from activity where id = @0", id);
 
-    /// O que impede cada receita neste povoado, em t: {recipe_id: motivo} ("" = dá para fazer). Olha o que não muda de um mês para o
-    /// outro sem o autor: saber fazer, ter a instalação ou a ferramenta e, numa extração, uma ocorrência utilizável ao alcance. Os
-    /// insumos não contam: outra atividade pode fazê-los. layers: {bem: a camada pintada dele}, como em RunMonth.
-    public Dictionary RecipeBlocks(long settlementId, long t, Terrain terrain, Dictionary layers)
+    /// O que impede cada bem neste povoado, em t: {good_id: motivo} ("" = dá para produzir). layers: {bem: a camada pintada dele}.
+    public Dictionary GoodBlocks(long settlementId, long t, Terrain terrain, Dictionary layers) => GoodBlocksMaps(settlementId, t, terrain, Maps(layers));
+
+    Dictionary GoodBlocksMaps(long settlementId, long t, Terrain terrain, System.Collections.Generic.Dictionary<long, Territory> maps)
     {
         var s = _db.Rows("select lat, lon, reach_km from settlement where id = @0", settlementId);
-        if (s.Count == 0) throw new ArgumentException($"povoado {settlementId} não existe");
-        var here = Vec.FromLatLon(Convert.ToDouble(s[0][0]), Convert.ToDouble(s[0][1]));
+        if (s.Count == 0) throw new ArgumentException($"a cidade {settlementId} não existe");
+        return Blocks(Convert.ToDouble(s[0][0]), Convert.ToDouble(s[0][1]), Convert.ToDouble(s[0][2]), t, terrain, maps);
+    }
+
+    static System.Collections.Generic.Dictionary<long, Territory> Maps(Dictionary layers)
+    {
         var maps = new System.Collections.Generic.Dictionary<long, Territory>();
         foreach (var (key, value) in layers) maps[key.AsInt64()] = value.As<Territory>();
-        var known = _db.Rows("select capability_id from settlement_capability where settlement_id = @0", settlementId).Select(r => Convert.ToInt64(r[0])).ToHashSet();
-        var stock = StockAt(settlementId, t).ToDictionary(d => (long)d["good_id"], d => (double)d["qty"]);
-        var goods = GoodNames();
+        return maps;
+    }
+
+    /// GoodBlocks de um ponto qualquer (serve também a uma cidade sem economia ainda).
+    Dictionary Blocks(double lat, double lon, double reachKm, long t, Terrain terrain, System.Collections.Generic.Dictionary<long, Territory> maps)
+    {
+        var here = Vec.FromLatLon(lat, lon);
         var blocks = new Dictionary();
-        foreach (var r in Recipes())
+        foreach (var (id, good) in GoodsById())
         {
             string why = "";
-            long cap = (long)r["capability_id"];
-            if (!(bool)r["ok"]) why = "Usa um bem que não existe mais";
-            else if (cap != 0 && !known.Contains(cap)) why = $"Precisa saber {r["capability"]}";
-            else
-                foreach (Dictionary q in (Godot.Collections.Array)r["requirements"])
-                    if (stock.GetValueOrDefault((long)q["good_id"]) <= Eps)
-                    {
-                        why = $"Precisa ter {goods[(long)q["good_id"]].Name} no estoque";
-                        break;
-                    }
-            if (why == "" && (string)r["kind"] == "extracao")
+            if (!good.Made)
             {
                 var left = new System.Collections.Generic.Dictionary<long, double>();
-                var (sources, reason) = Sources(here, Convert.ToDouble(s[0][2]), (long)r["output_id"], t, terrain, maps, left,
-                    new System.Collections.Generic.Dictionary<long, double>());
+                var (sources, reason) = Sources(here, reachKm, id, !good.Renewable, t, terrain, maps, left, new System.Collections.Generic.Dictionary<long, double>());
                 // O motivo vale só sem fonte ou com a reserva acabada (como no mês).
-                if (sources.Count == 0 || sources.Sum(o => left[o]) <= Eps)
+                if (sources.Count == 0 || (!good.Renewable && sources.Sum(o => left[o]) <= Eps))
                     why = char.ToUpper(reason.Replace("parou: ", "")[0]) + reason.Replace("parou: ", "")[1..];
             }
-            blocks[(long)r["id"]] = why;
+            blocks[id] = why;
         }
         return blocks;
     }
 
-    /// As atividades do povoado, na ordem: {id, recipe_id, recipe, text, workers, last (o que aconteceu no último mês processado)}.
+    /// As atividades do povoado (as à mão primeiro): {id, good_id, good, unit, per_person, workers, last (o que aconteceu no último
+    /// mês processado), profile_id (0 = à mão), profile (o nome do perfil que a pôs)}.
     public Array<Dictionary> Activities(long settlementId)
     {
-        var recipes = Recipes().ToDictionary(r => (long)r["id"], r => r);
+        var goods = GoodsById();
         var last = _db.Rows("""
             select r.activity_id, r.note from production_result r
             where r.settlement_id = @0 and r.run_id = (select max(run_id) from production_result where settlement_id = @0)
             """, settlementId).ToDictionary(r => Convert.ToInt64(r[0]), r => Str(r[1]));
-        return new(_db.Rows("select id, recipe_id, workers from activity where settlement_id = @0 order by position, id", settlementId).Select(r =>
+        return new(_db.Rows("""
+            select a.id, a.good_id, a.workers, coalesce(a.profile_id, 0), coalesce(p.name, '')
+            from activity a left join profile p on p.id = a.profile_id
+            where a.settlement_id = @0 order by a.profile_id is not null, a.position, a.id
+            """, settlementId).Select(r =>
         {
-            long id = Convert.ToInt64(r[0]), recipe = Convert.ToInt64(r[1]);
-            bool known = recipes.TryGetValue(recipe, out var rec);
+            long id = Convert.ToInt64(r[0]), good = Convert.ToInt64(r[1]);
+            var g = goods.GetValueOrDefault(good) ?? new Good("(produto que não existe mais)", "", true, false, 1);
             return new Dictionary
             {
-                ["id"] = id, ["recipe_id"] = recipe, ["workers"] = Convert.ToInt64(r[2]), ["last"] = last.GetValueOrDefault(id, ""),
-                ["recipe"] = known ? rec!["name"] : "(receita que não existe mais)", ["text"] = known ? rec!["text"] : "",
+                ["id"] = id, ["good_id"] = good, ["good"] = g.Name, ["unit"] = g.Unit, ["per_person"] = g.PerPerson,
+                ["workers"] = Convert.ToInt64(r[2]), ["last"] = last.GetValueOrDefault(id, ""),
+                ["profile_id"] = Convert.ToInt64(r[3]), ["profile"] = Str(r[4]),
             };
         }));
     }
@@ -540,10 +450,10 @@ public partial class Registry
     /// atividades), qty (o saldo até t)}, por nome.
     public Array<Dictionary> GoodMakers(long goodId, long t) => new(_db.Rows("""
             select s.id, s.name,
-                   coalesce((select sum(a.workers) from activity a join recipe r on r.id = a.recipe_id where a.settlement_id = s.id and r.output_id = @0), 0),
+                   coalesce((select sum(a.workers) from activity a where a.settlement_id = s.id and a.good_id = @0), 0),
                    coalesce((select sum(m.qty) from stock_movement m where m.settlement_id = s.id and m.good_id = @0 and m.t <= @1), 0)
             from settlement s
-            where exists (select 1 from activity a join recipe r on r.id = a.recipe_id where a.settlement_id = s.id and r.output_id = @0)
+            where exists (select 1 from activity a where a.settlement_id = s.id and a.good_id = @0)
                or abs(coalesce((select sum(m.qty) from stock_movement m where m.settlement_id = s.id and m.good_id = @0 and m.t <= @1), 0)) > 1e-9
             order by s.name collate nocase, s.id
             """, goodId, t).Select(r => new Dictionary
@@ -559,7 +469,7 @@ public partial class Registry
             .Select(r =>
             {
                 long good = Convert.ToInt64(r[0]);
-                var (name, unit) = goods.TryGetValue(good, out var g) ? g : ("(bem que não existe mais)", "");
+                var (name, unit) = goods.TryGetValue(good, out var g) ? g : ("(produto que não existe mais)", "");
                 return new Dictionary { ["good_id"] = good, ["name"] = name, ["unit"] = unit, ["qty"] = Convert.ToDouble(r[1]) };
             }).OrderBy(d => (string)d["name"], StringComparer.Create(Pt, true)));
     }
@@ -596,8 +506,8 @@ public partial class Registry
     public void Intervene(long settlementId, long good, double qty, long t, string note)
     {
         if (!(Math.Abs(qty) > Eps && double.IsFinite(qty))) throw new ArgumentException("informe uma quantidade diferente de zero");
-        if (!GoodExists(good)) throw new ArgumentException("o bem não existe");
-        if (_db.Scalar("select 1 from settlement where id = @0", settlementId) == null) throw new ArgumentException("o povoado não existe");
+        if (!GoodExists(good)) throw new ArgumentException("o produto não existe");
+        if (_db.Scalar("select 1 from settlement where id = @0", settlementId) == null) throw new ArgumentException("a cidade não existe");
         _db.Tx(() =>
         {
             double have = StockOf(settlementId, good);
@@ -640,10 +550,9 @@ public partial class Registry
 
     // ---- o mês ----
 
-    /// Os bens extraídos por alguma atividade: o chamador entrega a camada pintada de cada um (para achar as áreas ao alcance).
-    public long[] ExtractedGoods() => _db.Rows("""
-        select distinct r.output_id from activity a join recipe r on r.id = a.recipe_id where r.kind = 'extracao'
-        """).Select(r => Convert.ToInt64(r[0])).ToArray();
+    /// Os bens com áreas pintadas: o chamador entrega a camada de cada um (para achar as áreas ao alcance).
+    public long[] ExtractedGoods() => _db.Rows("select distinct type_id from resource_occurrence where kind = 'area'")
+        .Select(r => Convert.ToInt64(r[0])).ToArray();
 
     /// Algum mês já foi processado até este instante (inclusive)?
     public bool MonthDone(long monthEnd) => _db.Scalar("select 1 from production_run where month_end = @0", monthEnd) != null;
@@ -657,128 +566,66 @@ public partial class Registry
     sealed class Work
     {
         public long Activity, Settlement, Output;
-        public double Cycles, OutputQty;
-        public System.Collections.Generic.Dictionary<long, double> Use = new();  // bem -> quanto gasta nos ciclos planejados
-        public List<Draw> Draws = new();
-        public string Reason = "";     // o que limitou
-        public bool Extraction;
+        public double People, Made;
+        public List<Draw> Draws = new();  // só de um recurso não renovável
+        public string Reason = "";        // o que limitou
     }
 
     /// Processa o mês [start, end) de todos os povoados. layers: id do bem -> Territory (a camada pintada do recurso). Devolve
     /// {ran: false} se esse mês já foi feito (nada muda); senão {ran: true, activities: quantas atividades rodaram}.
-    /// O que um mês produz só fica disponível no mês seguinte: assim a ordem das atividades não cria produção em cadeia sem limite.
     public Dictionary RunMonth(long start, long end, Terrain terrain, Dictionary layers)
     {
         if (end <= start) throw new ArgumentException("o mês termina antes de começar");
         if (MonthDone(end)) return new Dictionary { ["ran"] = false };
         double days = (end - start) / 86400.0;
-        var goods = GoodNames();
-        var recipes = Recipes().ToDictionary(r => (long)r["id"], r => r);
-        var maps = new System.Collections.Generic.Dictionary<long, Territory>();
-        foreach (var (key, value) in layers) maps[key.AsInt64()] = value.As<Territory>();
+        var goods = GoodsById();
+        var maps = Maps(layers);
         var regrowth = Regrowth(days);                                           // ocorrência -> renovação deste mês
         var left = new System.Collections.Generic.Dictionary<long, double>();  // reserva de cada ocorrência no começo do mês
         var works = new List<Work>();
-        string GoodName(long good) => goods.TryGetValue(good, out var g) ? g.Name : "um bem que não existe mais";
 
         foreach (var s in Settlements())
         {
             long sid = (long)s["id"];
-            var stock = Stock(sid).ToDictionary(d => (long)d["good_id"], d => (double)d["qty"]);
-            var skills = SettlementCapabilities(sid).ToDictionary(c => (long)c["capability_id"], c => (long)c["proficiency"]);
             long free = (long)s["workers"];
             var here = Vec.FromLatLon((double)s["lat"], (double)s["lon"]);
             foreach (var a in Activities(sid))
             {
-                var w = new Work { Activity = (long)a["id"], Settlement = sid };
+                var w = new Work { Activity = (long)a["id"], Settlement = sid, Output = (long)a["good_id"] };
                 works.Add(w);
-                if (!recipes.TryGetValue((long)a["recipe_id"], out var rec) || !(bool)rec["ok"])
+                if (!goods.TryGetValue(w.Output, out var good))
                 {
-                    w.Reason = "parou: a receita usa um bem ou uma capacidade que não existe mais";
+                    w.Reason = "parou: o produto não existe mais";
                     continue;
                 }
                 long assigned = (long)a["workers"], used = Math.Min(assigned, free);
                 free -= used;
-                w.Output = (long)rec["output_id"];
-                w.OutputQty = (double)rec["output_qty"];
-                w.Extraction = (string)rec["kind"] == "extracao";
-                double skill = 1;
-                long cap = (long)rec["capability_id"];
-                if (cap != 0)
+                w.People = used;
+                w.Reason = used == 0 ? "parou: ninguém sem ocupação" : used < assigned ? $"só {used} de {assigned} pessoas: a cidade não tem mais" : "";
+                w.Made = used * good.PerPerson;
+                if (good.Made || used == 0) continue;
+                var (sources, why) = Sources(here, (double)s["reach_km"], w.Output, !good.Renewable, start, terrain, maps, left, regrowth);
+                if (sources.Count == 0 || (!good.Renewable && sources.Sum(o => left[o]) <= Eps))
                 {
-                    if (!skills.TryGetValue(cap, out long p))
-                    {
-                        w.Reason = $"parou: ninguém em {(string)s["name"]} sabe {(string)rec["capability"]}";
-                        continue;
-                    }
-                    skill = p / 100.0;
+                    w.Made = 0;
+                    w.Reason = why;
+                    continue;
                 }
-                double cycles = used * days / (double)rec["labor_days"] * skill;
-                w.Reason = used == 0 ? "parou: sem trabalhadores livres" : used < assigned ? $"só {used} de {assigned} pessoas: o povoado não tem mais" : "";
-                if (skill < 1 && used > 0 && w.Reason == "") w.Reason = $"prática de {Math.Round(skill * 100)}% em {(string)rec["capability"]}";
-                foreach (var q in (Godot.Collections.Array)rec["requirements"])
+                if (good.Renewable) continue;
+                // Pede o que a gente produz, da ocorrência mais perto para a mais longe. O que passa da reserva fica pedido na mais
+                // perto: a divisão abaixo corta na proporção do que cada povoado pediu.
+                double want = w.Made;
+                foreach (long o in sources)
                 {
-                    var req = q.AsGodotDictionary();
-                    long good = req["good_id"].AsInt64();
-                    double limit = stock.GetValueOrDefault(good) * req["cycles"].AsDouble();
-                    if (limit < cycles - Eps)
-                    {
-                        cycles = limit;
-                        w.Reason = limit <= Eps ? $"parou: falta {GoodName(good)} (não é gasto, mas é preciso ter)" : $"limitado: poucos {GoodName(good)}";
-                    }
+                    double take = Math.Min(want, left[o]);
+                    if (take > Eps) w.Draws.Add(new Draw { Occurrence = o, Planned = take });
+                    want -= take;
                 }
-                // Insumos: os de grupo 0 sozinhos; os do mesmo grupo se somam (um substitui o outro).
-                var groups = ((Godot.Collections.Array)rec["inputs"]).Select(i => i.AsGodotDictionary())
-                    .Select(i => (Good: i["good_id"].AsInt64(), Qty: i["qty"].AsDouble(), Group: i["group"].AsInt64())).ToList();
-                foreach (var group in groups.GroupBy(i => i.Group == 0 ? -groups.IndexOf(i) - 1 : i.Group))
+                if (want > Eps)
                 {
-                    double possible = group.Sum(i => stock.GetValueOrDefault(i.Good) / i.Qty);
-                    if (possible < cycles - Eps)
-                    {
-                        cycles = possible;
-                        string names = string.Join(" ou ", group.Select(i => GoodName(i.Good)));
-                        w.Reason = possible <= Eps ? $"parou: faltou {names}" : $"limitado: faltou {names}";
-                    }
-                }
-                if (w.Extraction && cycles > Eps)
-                {
-                    var (sources, why) = Sources(here, (double)s["reach_km"], w.Output, start, terrain, maps, left, regrowth);
-                    if (sources.Count == 0 || sources.Sum(o => left[o]) <= Eps)
-                    {
-                        cycles = 0;
-                        w.Reason = why;
-                    }
-                    else
-                    {
-                        // Pede o que o trabalho e os insumos permitem, da ocorrência mais perto para a mais longe. O que passa da
-                        // reserva fica pedido na mais perto: a divisão abaixo corta na proporção do que cada povoado pediu.
-                        double want = cycles * w.OutputQty;
-                        foreach (long o in sources)
-                        {
-                            double take = Math.Min(want, left[o]);
-                            if (take > Eps) w.Draws.Add(new Draw { Occurrence = o, Planned = take });
-                            want -= take;
-                        }
-                        if (want > Eps)
-                        {
-                            var nearest = w.Draws.FirstOrDefault(d => d.Occurrence == sources[0]);
-                            if (nearest == null) w.Draws.Insert(0, nearest = new Draw { Occurrence = sources[0] });
-                            nearest.Planned += want;
-                        }
-                    }
-                }
-                w.Cycles = Math.Max(cycles, 0);
-                foreach (var group in groups.GroupBy(i => i.Group == 0 ? -groups.IndexOf(i) - 1 : i.Group))
-                {
-                    double remaining = w.Cycles;
-                    foreach (var (good, qty, _) in group)  // gasta o primeiro da lista; o seguinte só cobre o que faltou
-                    {
-                        double run = Math.Min(remaining, stock.GetValueOrDefault(good) / qty);
-                        if (run <= Eps) continue;
-                        w.Use[good] = w.Use.GetValueOrDefault(good) + run * qty;
-                        stock[good] = Math.Max(stock.GetValueOrDefault(good) - run * qty, 0);
-                        remaining -= run;
-                    }
+                    var nearest = w.Draws.FirstOrDefault(d => d.Occurrence == sources[0]);
+                    if (nearest == null) w.Draws.Insert(0, nearest = new Draw { Occurrence = sources[0] });
+                    nearest.Planned += want;
                 }
             }
         }
@@ -792,17 +639,15 @@ public partial class Registry
             foreach (var x in group) x.Draw.Taken = x.Draw.Planned * factor;
             if (factor < 1 && group.Select(x => x.Settlement).Distinct().Count() > 1) shared.Add(group.Key);
         }
-        foreach (var w in works.Where(w => w.Extraction && w.Draws.Count > 0))
+        foreach (var w in works.Where(w => w.Draws.Count > 0))
         {
-            double planned = w.Draws.Sum(d => d.Planned), taken = w.Draws.Sum(d => d.Taken);
-            if (taken < planned - Eps)
+            double taken = w.Draws.Sum(d => d.Taken);
+            if (taken < w.Made - Eps)
             {
-                double factor = taken / planned;
-                w.Cycles *= factor;
-                foreach (long good in w.Use.Keys.ToList()) w.Use[good] *= factor;
                 w.Reason = w.Draws.Any(d => shared.Contains(d.Occurrence))
-                    ? $"limitado: a reserva de {GoodName(w.Output)} foi dividida com outro povoado"
-                    : $"limitado: a reserva de {GoodName(w.Output)} ao alcance acabou";
+                    ? $"limitado: a reserva de {goods[w.Output].Name} foi dividida com outra cidade"
+                    : $"limitado: a reserva de {goods[w.Output].Name} ao alcance acabou";
+                w.Made = taken;
             }
         }
 
@@ -814,25 +659,21 @@ public partial class Registry
                     _db.Run("insert into occurrence_state(occurrence_id, regrown) values (@0, @1) on conflict(occurrence_id) do update set regrown = regrown + @1", occurrence, add);
             foreach (var w in works)
             {
-                foreach (var (good, qty) in w.Use)
-                    if (qty > Eps)
-                        _db.Run("insert into stock_movement(settlement_id, good_id, t, qty, reason, run_id) values (@0, @1, @2, @3, 'consumo', @4)",
-                            w.Settlement, good, end, -qty, run);
-                double made = w.Cycles * w.OutputQty;
-                if (made > Eps)
+                if (w.Made > Eps)
                 {
-                    if (w.Extraction)
+                    if (w.Draws.Count > 0)
                         foreach (var d in w.Draws.Where(d => d.Taken > Eps))
                             _db.Run("insert into stock_movement(settlement_id, good_id, t, qty, reason, run_id, occurrence_id) values (@0, @1, @2, @3, 'producao', @4, @5)",
                                 w.Settlement, w.Output, end, d.Taken, run, d.Occurrence);
                     else
                         _db.Run("insert into stock_movement(settlement_id, good_id, t, qty, reason, run_id) values (@0, @1, @2, @3, 'producao', @4)",
-                            w.Settlement, w.Output, end, made, run);
+                            w.Settlement, w.Output, end, w.Made, run);
                 }
-                string unit = goods.TryGetValue(w.Output, out var g) && g.Unit != "" ? " " + g.Unit : "";
-                string note = made > Eps ? $"+{Num(made)}{unit} de {GoodName(w.Output)}" + (w.Reason != "" ? $" ({w.Reason})" : "") : w.Reason;
+                var g = goods.GetValueOrDefault(w.Output);
+                string note = w.Made > Eps ? $"+{Num(w.Made)}{(g!.Unit != "" ? " " + g.Unit : "")} de {g.Name}" + (w.Reason != "" ? $" ({w.Reason})" : "") : w.Reason;
+                // a coluna "cycles" guarda as pessoas que trabalharam
                 _db.Run("insert into production_result(run_id, activity_id, settlement_id, cycles, produced, note) values (@0, @1, @2, @3, @4, @5)",
-                    run, w.Activity, w.Settlement, w.Cycles, made, note == "" ? "nada produzido" : note);
+                    run, w.Activity, w.Settlement, w.People, w.Made, note == "" ? "nada produzido" : note);
             }
             return run;
         });
@@ -854,7 +695,7 @@ public partial class Registry
 
     /// As ocorrências do bem ao alcance que existem no instante t, a mais perto primeiro, e o motivo se não há nenhuma utilizável.
     /// Preenche left com a reserva que resta de cada uma (a do autor − o extraído + o renovado, já com a renovação deste mês).
-    (List<long> Sources, string Why) Sources(Vec here, double reachKm, long good, long t, Terrain terrain,
+    (List<long> Sources, string Why) Sources(Vec here, double reachKm, long good, bool needReserve, long t, Terrain terrain,
         System.Collections.Generic.Dictionary<long, Territory> maps, System.Collections.Generic.Dictionary<long, double> left,
         System.Collections.Generic.Dictionary<long, double> regrowth)
     {
@@ -890,7 +731,8 @@ public partial class Registry
         string name = Str(_db.Scalar("select name from resource_type where id = @0", good));
         if (near.Count == 0) return (new List<long>(), $"parou: nenhuma ocorrência de {name} a até {Num(reachKm)} km");
         if (near.All(n => n.Policy == "bloqueada")) return (new List<long>(), $"parou: a ocorrência de {name} ao alcance está bloqueada pelo autor");
-        var usable = near.Where(n => n.Reserve != null && n.Policy != "bloqueada").OrderBy(n => n.Km).ThenBy(n => n.Id).ToList();
+        var usable = near.Where(n => (!needReserve || n.Reserve != null) && n.Policy != "bloqueada").OrderBy(n => n.Km).ThenBy(n => n.Id).ToList();
+        if (!needReserve) return (usable.Select(n => n.Id).ToList(), "");  // renovável: basta estar ao alcance
         if (usable.Count == 0) return (new List<long>(), $"parou: a ocorrência de {name} ao alcance não tem quantidade definida (defina a quantidade no painel Recursos)");
         foreach (var n in usable)
             if (!left.ContainsKey(n.Id))
@@ -902,13 +744,13 @@ public partial class Registry
         return (usable.Select(n => n.Id).ToList(), $"parou: a reserva de {name} ao alcance acabou");
     }
 
-    /// Exclui um tipo de recurso só se ninguém o usa: nem ocorrência, nem receita, nem estoque.
+    /// Exclui um tipo de recurso só se ninguém o usa: nem perfil, nem atividade, nem estoque.
     void CheckGoodUnused(long id)
     {
         long uses = Convert.ToInt64(_db.Scalar("""
-            select (select count(*) from recipe where output_id = @0) + (select count(*) from recipe_input where good_id = @0)
-                 + (select count(*) from recipe_requirement where good_id = @0) + (select count(*) from stock_movement where good_id = @0)
+            select (select count(*) from profile_good where good_id = @0) + (select count(*) from activity where good_id = @0)
+                 + (select count(*) from stock_movement where good_id = @0)
             """, id));
-        if (uses > 0) throw new ArgumentException("este recurso é usado em receitas ou estoques: tire-o de lá antes");
+        if (uses > 0) throw new ArgumentException("este recurso é usado em atividades econômicas, produções ou estoques: tire-o de lá antes");
     }
 }

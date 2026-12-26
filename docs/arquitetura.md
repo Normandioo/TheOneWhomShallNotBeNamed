@@ -32,7 +32,7 @@ scripts/
                      tiles de 512 px, composição das camadas para a tela e máscara, importação de PNG, fronteiras vetoriais e contornos
     RegistryTypes.cs / RegistryRules.cs / RegistryWorldFile.cs (C#, partes do Registry) tipos, campos e camadas como dados;
                      regras declarativas e fixações; o mundo como pasta .world
-    RegistryTerrain.cs (C#, parte do Registry) o relevo editado no banco, em blocos de 64 px (`terrain_tile`)
+    RegistryTerrain.cs (C#, parte do Registry) o relevo editado no banco, em blocos de 64 px com uma versão por data (`terrain_version`)
     RegistryUndo.cs  (C#, parte do Registry) o desfazer dos cadastros: gatilhos temporários que anotam o que muda entre BeginRecord e EndRecord
     RegistryResources.cs (C#, parte do Registry) catálogo de recursos e ocorrências; cada gravação devolve um ResourceEdit
     Vec.cs           (C#) vetor em double na esfera (distâncias)
@@ -53,6 +53,7 @@ scripts/
     generator_controller.gd prévia, tirar sugestão pelo clique, aplicar e descartar
     world_files.gd   exportar e importar o mundo como pasta .world
     ruler.gd         a régua (botão Medir): pontos clicados e a soma dos trechos pela esfera
+    demography_controller.gd a demografia no relógio (calcula cada mês que termina) e recalcular
   edit/            comandos de edição: toda mudança é um comando com desfazer e refazer.
     command_stack.gd pilha de desfazer/refazer, limitada a 4% da RAM (48 a 256 MiB); cada comando = nome + objeto com Undo/Redo/Bytes;
                      Batch junta vários num desfazer só; o sinal applied(cmd) avisa quem precisa reler depois de desfazer ou refazer
@@ -185,7 +186,7 @@ mouse --> Main._unhandled_input --> GlobeView.handle_input --> câmera; surface_
   volta o mesmo. O hub faz isso em `record(título, f)`: toda gravação da ficha passa por ele. Excluir um país ou uma subdivisão leva a pintura apagada no mesmo comando (`Batch`),
   e os comandos antigos que pintam esse cadastro ficam na pilha (só se chega a eles depois de desfazer a exclusão). Depois de desfazer ou refazer, o hub reabre o cadastro do
   comando (`set_meta("entity")`) ou fecha a ficha se ele não existe mais. Fora do registro ainda: tipos e campos (designer), regras, calendários, cor do país, o país criado pelo
-  rascunho de pintura e os povoados; as linhas do pincel de fronteira de um cadastro excluído não voltam com o desfazer.
+  rascunho de pintura e a economia das cidades; as linhas do pincel de fronteira de um cadastro excluído não voltam com o desfazer.
 - **Ainda não feito:** mudança de nome **com data** na interface (`RenameAt` existe no núcleo; falta o seletor de data); a "visão composta" completa da ficha antiga (hoje: criar a sociedade e navegar pelas relações, sem abas lado a lado); escolher registros existentes ao criar a sociedade; fontes e `property_version` para o restante dos campos; importação. Duas migrações paralelas em ramos diferentes precisam ser renumeradas ao integrar.
 
 ### Calendários locais (etapa 3)
@@ -336,21 +337,24 @@ e o raciocínio de cada método estão em `docs/alternativas-fronteiras.md`.
   exploração (etapa 3 em diante); percurso (linha) e referência a uma região; ver vários recursos ao mesmo tempo; abrir uma
   ocorrência a partir de uma ficha.
 
-## Produção (etapa 3, primeira cadeia; migração 20)
+## Produção por perfis
 
 - Contratos de tempo, estoque e reserva: `docs/recursos/contratos.md`.
-- **Banco:** `settlement` (povoado: lugar, trabalhadores, alcance), `recipe` + `recipe_input` (extração de uma ocorrência ao alcance
-  ou fabricação com insumos; trabalho em pessoas-dia), `activity` (receita + pessoas + ordem), `stock_movement` (o histórico do
-  estoque), `production_run` (os meses feitos) e `production_result` (o que cada atividade fez e por quê). `resource_occurrence.reserve`
-  é a quantidade do autor; sem ela a ocorrência é narrativa.
-- **Cálculo** (`RegistryProduction.RunMonth`): ciclos = o menor entre trabalho, insumos e reserva ao alcance; consome e produz na
-  mesma transação em que registra o mês.
-- **Tela:** botão "Povoados" (`ui/settlement_panel.gd` + `app/production_controller.gd`, que também é o módulo do relógio): lista,
-  povoado com as abas Atividades, Estoque e Editar, e a tela de Receitas. A quantidade de cada ocorrência é dada no painel Recursos,
-  aba No mapa. Um painel lateral por vez.
+- **Toda cidade tem economia** (`CityEconomyMigration`): `settlement` é a linha da economia de cada cidade (trabalhadores, alcance), criada
+  sozinha por `SyncCityEconomies` (fora do desfazer). Os trabalhadores seguem a % do mundo (`economy_setting`), a % da cidade (`work_pct`)
+  ou um número digitado (`work_manual`). Fome e “lugar solto” só contam cidades com algo do autor ou histórico.
+- **Banco:** `settlement`, `resource_type.per_person` e `.renewable`, `profile` +
+  `profile_good` + `settlement_profile`, `activity` (bem + pessoas; `profile_id` nulo = posta à mão), `stock_movement` (o histórico do
+  estoque), `production_run` (os meses feitos) e `production_result` (o que cada atividade fez e por quê).
+  `resource_occurrence.reserve` é a quantidade do autor.
+- **Cálculo:** `RegistryProfiles.Distribute` reparte a gente entre os bens possíveis; `RegistryProduction.RunMonth` produz pessoas ×
+  `per_person`, limitado pela reserva só no que não se renova, na mesma transação em que registra o mês.
+- **Receitas:** saíram na migração `NoRecipesMigration`, que converte perfis e atividades para bens.
+- **Tela:** botão "Economia" (`ui/settlement_panel.gd` + `app/production_controller.gd`, que também é o módulo do relógio): lista das
+  cidades (também se abre pela ficha do país e pelo clique na cidade no globo), a cidade numa página só, produzir um bem à mão, perfis e aplicar em lote, totais por país e demografia. A quantidade de cada
+  ocorrência, a produção por pessoa e o renovável se definem no painel Recursos.
 - **Migração 21** (`RegistryDetails.cs`): categorias e unidades; detalhes, validade e política das ocorrências; quem conhece; direitos;
-  divisão por país; capacidades (`capability`, `settlement_capability`); requisitos (`recipe_requirement`); insumos alternativos
-  (`recipe_input.alt_group`); renovação (`occurrence_state`); o relevo de cada geração (`resource_generation.terrain_hash`).
+  divisão por país; renovação (`occurrence_state`); o relevo de cada geração (`resource_generation.terrain_hash`).
 - **Cópia antes de migrar:** ao abrir um mundo de versão anterior, `Registry.Open` grava `<banco>.antes-v<N>` antes de mudar o esquema.
 - **Ainda não feito:** os itens do fim da seção "Tempo e produção" dos contratos; proteção por campo; percurso e referência a região;
   efeitos declarativos de recursos fictícios; cálculo em segundo plano.
@@ -465,14 +469,65 @@ godot --path . -s tests/shot.gd -- <pasta_das_capturas>                         
 
 - O globo usa os mapas de 4096 px (9,77 km por pixel no equador): de perto fica borrado; os blocos existem, mas o
   dado de 16K disponível não tem mais detalhe que o de 4K.
-- Relevo e território são gravados no banco, mas só no estado atual: não têm versões por data nem linhas alternativas
-  (os cadastros, nomes, vínculos e presenças têm validade; o mapa não).
+- Relevo e território têm versões por data (seção "Mapa por data"), mas não linhas alternativas (A07, fora desta entrega).
 - As camadas são lidas de `data/evron/`, que não entra no export do Godot.
 - Erosão e rios rodam na grade de 4K (9,8 km por pixel): um vale de verdade não cabe num pixel, e por isso o rio
   ainda se interrompe nos platôs em degraus do Gleba. O passo seguinte é a altitude em blocos editáveis (a mesma
   pirâmide), com a erosão rodando na resolução do bloco.
 - A camada Relevo (16K, em blocos) é uma imagem pronta: a edição muda a luz, não a cor. A legenda a marca como
   desatualizada depois de uma edição, como as outras camadas do Gleba.
+
+## Mapa por data (A06)
+
+- **Relevo** (`RegistryTerrain.cs`, migração 25): `terrain_version(tile, t, data, recorded_at)`, um bloco de 64 px por data do mundo em que
+  foi editado. `t` é a data do acontecimento (o presente em que se editou); `recorded_at`, quando foi gravado. O estado numa data é, em cada
+  bloco, a última versão até ela; sem versão, o Gleba. As edições de antes da migração não têm data e valem desde sempre.
+- **Gravar com a data certa:** só se edita no presente, então `Main.save_terrain` grava com `clock.now`. O relógio avisa antes de andar
+  (`WorldClock.advancing`) e o pendente é gravado com a data de antes do avanço.
+- **Consultar:** ao entrar numa data, `Main._show_terrain_date` grava o pendente e põe na memória o relevo dela (`ShowTerrainAt`); voltar
+  ao presente devolve a última versão. O Gleba de cada bloco editado fica na memória (`Terrain.KeepBase`, guardado antes da primeira
+  mudança ou ao abrir): só os blocos editados, 20 KiB cada.
+- **Território e camadas pintadas** (`RegistryTerritory.cs`, migração 26): `territory_version(level, tx, ty, t, data, recorded_at)`, um tile
+  de 512 px por nível e data (países, subdivisões, áreas culturais, reivindicações, biomas, lagos e recursos); tile que ficou sem dono grava
+  um blob vazio. Os contornos do lápis de fronteira têm versão por data em `territory_bounds`. A data da gravação é `Registry.MapNow`,
+  que Main mantém no presente; o relógio grava o pendente antes de andar. `TerritoryEditor.show_date` relê as camadas abertas na data
+  consultada (os biomas sem versão na data são os do Gleba; o lago muda a água do terreno, e a costa acompanha) e, em consulta, `save`
+  não grava nada.
+- **Campos da ficha** (`RegistrySheet.cs`, migração 27): `field_value` ganhou `t` (o valor vale a partir dessa data) e `recorded_at`; o
+  vigente numa data é o último até ela, e apagar grava `unfilled` a partir da data. A ficha lê e grava na data mostrada
+  (`Registry.FieldTime`, que o DomainHub mantém); as regras leem o campo na data em que rodam. Assim o governo (`pais.governo`) e os outros
+  campos mudam no tempo, como nomes, vínculos e população, que já tinham data.
+- **Em consulta o mapa não se edita** (pincéis, pintura de território, desfazer e refazer): editar o passado é uma linha alternativa (A07).
+  `Main.refuse_map_edit` avisa na barra do tempo. Os cadastros continuam editáveis na data mostrada, como antes.
+- Teste: `history_suite` (com a cena; avança o relógio, por isso roda por último): relevo, território e lagos por data, o A06 inteiro
+  (governo, população e relevo em datas distintas) e fechar e reabrir o banco.
+
+## Demografia (E4, migração 28)
+
+- **Modelo** (`RegistryDemography.cs`, `demografia-1`): a cada mês, cada cidade (lugar `assentamento`) com população em número:
+  nascimentos = P·natalidade/12; mortes = P·mortalidade/12; aglomeração = P·(natalidade − mortalidade)/12·P/teto; fome =
+  P·mortalidade por fome/12·(parte da comida que faltou). Teto = densidade × fator do bioma no ponto da cidade (camada `bioma`) × área do
+  círculo de alcance. Sem migração entre cidades nem faixas etárias.
+- **Parâmetros** (`demography_param`): taxas, densidade, alcance, bem de comida (0 = sem comida), comida por pessoa e um fator por bioma;
+  os não gravados valem o padrão do código. Mudar um parâmetro não refaz os meses já calculados.
+- **Comida:** com um bem escolhido e a cidade com atividade ou estoque, o mês come do estoque (`stock_movement`, consumo, nota `demografia`) depois da
+  produção do mês (o módulo se registra depois dela); o que faltar vira fome.
+- **Semente:** a fração de cada número vira 0 ou 1 pessoa por um sorteio SplitMix64 de (semente do mundo + mês + cidade); a semente é
+  `WorldClock.derived_seed("demografia")` e a versão vai para `clock.models`. Mesma semente e versão = mesmos números.
+- **Resultado:** a estimativa exata da cidade no fim do mês (fonte `demografia`) e o registro do mês (`demography_run`, `demography_result`)
+  com antes, cada parcela, depois, teto e a explicação em texto.
+- **Fixação (A09):** uma estimativa do autor (outra fonte) dentro do mês prevalece; o modelo registra o que daria (`fixado`).
+  **Desatualizado:** o ponto de partida mudou depois do cálculo, ou há agora uma fixação no mês (`DemographyStale`).
+  **Recalcular** (`DemographyController.recompute`): `ResetDemography` apaga do mês em diante as estimativas geradas, o consumo e os
+  registros, e o controlador refaz mês a mês até o presente (o calendário é do GDScript).
+- **Relógio:** `demography_controller.gd` é módulo do relógio (passo de 1 dia; calcula na meia-noite do dia 1). Os meses não têm desfazer:
+  são histórico, como a produção.
+- **Tela:** Economia → Demografia (`settlement_panel.gd`, tela `demografia`; o `production_controller` a preenche): cada cidade com a
+  população na data mostrada e o último mês, com "Por quê?" (a explicação gravada); o aviso de desatualizado com "Recalcular desde
+  então"; e, recolhidos, os parâmetros (o bem de comida num menu). Mudar um parâmetro tem desfazer (pelos gatilhos dos cadastros).
+  Tutorial: o passo "Demografia" no tutorial da economia.
+- Testes: `demography_suite` (sem cena: conta, repetição, fixação, desatualizado, comida, parâmetros) e `history_suite` (o mês pelo relógio
+  e a tela, com a captura `demografia`).
 
 ## Calendário e relógio (etapas 1 a 3 do plano `Plano_Calendario_e_Mapas_Dinamicos_Evron.pdf`)
 

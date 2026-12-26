@@ -30,6 +30,7 @@ var generator                   # o generator_controller (prévia e aplicar), se
 var navigate := Callable()      # sai do pincel ou da pintura antes de esperar um clique
 var focus_map := Callable()     # func(direção, zoom)
 var clock                       # WorldClock: o estoque de um bem fabricado é o da data na tela
+var terrain                     # o relevo: onde cada ponto cai, para o filtro por país
 var type_id := 0
 var occurrence_id := 0
 var _waiting := ""              # "" | "place" | "move": o que o próximo clique no globo faz
@@ -37,6 +38,10 @@ var _back_level := "pais"       # o mapa que volta quando o recurso sai da tela
 var _centers_key := ""
 var _centers := {}              # área -> [direção, km², raio equivalente]
 var _key := 0
+var every_country := false       # com um país selecionado, o autor pediu para ver o mundo todo
+var _country := 0               # o país que filtra o painel (0 = nenhum)
+var _inside_key := ""
+var _inside := {}                # {occurrences: {id: true}, goods: {bem: true}} do país
 
 
 func setup(domain_hub, resource_panel, place_layer, command_stack, territory_editor) -> void:
@@ -48,6 +53,12 @@ func setup(domain_hub, resource_panel, place_layer, command_stack, territory_edi
 	if not hub.usable:
 		return
 	commands.changed.connect(refresh)
+	# Outro país selecionado (ou nenhum) muda o que o painel mostra.
+	hub.sheet_loaded.connect(func(_sheet: Dictionary, _geo: Dictionary) -> void: _selection_changed.call_deferred())
+	hub.selection_cleared.connect(func() -> void: _selection_changed.call_deferred())
+	panel.every_country_toggled.connect(func(on: bool) -> void:
+		every_country = on
+		refresh())
 	# Outro mapa na tela (outro nível, ou a prévia de uma geração) encerra o Rec.
 	territories.territory_level_shown.connect(func(_level: String, _layer) -> void:
 		if rec:
@@ -111,8 +122,20 @@ func setup(domain_hub, resource_panel, place_layer, command_stack, territory_edi
 		show_map()
 		refresh())
 	panel.type_saved.connect(func(n: String, description: String, category: String, unit: String, color: Color) -> void:
-		_apply("editar recurso", hub.registry.SetResourceType(type_id, n, description, category, unit, color.to_rgba32() >> 8),
-			"O recurso precisa de um nome."))
+		var rate: float = hub.parse_number(panel.type_per_person.text)
+		if is_nan(rate) or rate <= 0.0:
+			panel.show_message("Cada pessoa produz uma quantidade maior que zero por mês.")
+			return
+		var renewable: bool = panel.type_renewable.button_pressed
+		var edited = hub.registry.SetResourceType(type_id, n, description, category, unit, color.to_rgba32() >> 8)
+		if edited == null:
+			_apply("editar recurso", null, "O recurso precisa de um nome.")
+			return
+		var steps: Array = [edited]
+		var production = hub.registry.SetGoodProduction(type_id, rate, renewable)
+		if production != null:
+			steps.append(production)
+		push_batch("editar recurso", steps))
 	panel.type_delete_requested.connect(func() -> void:
 		leave_painting()
 		_apply("excluir recurso", hub.registry.DeleteResourceType(type_id), "Exclua antes as ocorrências deste recurso.")
@@ -170,7 +193,7 @@ func create_type(type_name: String, category := "") -> void:
 	refresh()  # o push dentro de create_good redesenhou antes de o recurso novo virar o escolhido
 
 
-## Cria o tipo já na categoria e na unidade, num desfazer só, sem mexer na tela (a receita também cria bens por aqui). 0 = recusado.
+## Cria o tipo já na categoria e na unidade, num desfazer só, sem mexer na tela (o perfil também cria bens por aqui). 0 = recusado.
 func create_good(type_name: String, category := "manufatura", unit := "") -> int:
 	var cmd = hub.registry.CreateResourceType(type_name)
 	if cmd == null:
@@ -387,6 +410,44 @@ func click(n: Vector3, tolerance_km: float) -> bool:
 	return true
 
 
+func _selection_changed() -> void:
+	if panel.visible and _selected_country() != _country:
+		every_country = false
+		refresh()
+
+
+## O país selecionado (0 = nenhum, ou o selecionado não é um país).
+func _selected_country() -> int:
+	var id: int = hub.current()
+	return id if id != 0 and hub.registry.Kind(id) == "pais" else 0
+
+
+## O que está dentro do país: refeito só quando o país, as pinturas, as ocorrências ou os povoados mudam.
+func _inside_of(country: int) -> Dictionary:
+	var countries = territories.layer("pais")
+	var layers := {}
+	var versions: Array = [country, countries.Version]
+	for good in hub.registry.ExtractedGoods():
+		var area_layer = territories.layer(TerritoryEditor.RESOURCE + str(good))
+		if area_layer != null:
+			layers[good] = area_layer
+			versions.append(area_layer.Version)
+	versions.append(hub.registry.Occurrences(0).map(func(o): return [o.id, o.lat, o.lon]).hash())
+	var activities: Array = []
+	for place in hub.registry.Settlements():
+		activities.append([place.id, place.lat, place.lon, hub.registry.Activities(int(place.id)).size(), hub.registry.Stock(int(place.id)).size()])
+	versions.append(activities.hash())
+	var key := var_to_str(versions)
+	if key != _inside_key:
+		_inside_key = key
+		var found: Dictionary = hub.registry.CountryResources(country, countries, terrain, layers)
+		_inside = {"occurrences": {}, "goods": {}}
+		for kind in _inside:
+			for id in found[kind]:
+				_inside[kind][int(id)] = true
+	return _inside
+
+
 ## Relê o catálogo (o que desfazer também muda) e redesenha o globo se os pontos ou os nomes das áreas mudaram.
 func refresh() -> void:
 	if hub == null or not hub.usable:
@@ -402,20 +463,36 @@ func refresh() -> void:
 		var mine: Array = hub.registry.Occurrences(type_id) if type_id != 0 else []
 		if mine.filter(func(o): return int(o.id) == occurrence_id).is_empty():
 			occurrence_id = 0
+		_country = _selected_country()
+		var inside := _inside_of(_country) if _country != 0 and not every_country else {}
+		if not inside.is_empty():
+			# O lugar escolhido fica na lista mesmo fora do país: uma área nova ainda não tem pintura.
+			mine = mine.filter(func(o): return inside.occurrences.has(int(o.id)) or int(o.id) == occurrence_id)
 		_measure(mine)
 		var rows: Array = hub.registry.ResourceTypes(panel.query.text)
-		var recipes := {}  # bem -> quantas receitas o fazem: o estado de um fabricado na lista (só a lista mostra)
-		for r in hub.registry.Recipes() if type_id == 0 else []:
-			recipes[int(r.output_id)] = recipes.get(int(r.output_id), 0) + 1
+		var uses := {}  # bem -> os perfis que o produzem: o estado de um fabricado na lista e a aba Produção dele
+		for profile in hub.registry.Profiles():
+			for x in profile.goods:
+				uses.get_or_add(int(x.good_id), []).append(String(profile.name))
 		for t in rows:
-			t["recipes"] = recipes.get(int(t.id), 0)
+			t["profiles"] = uses.get(int(t.id), []).size()
+		if not inside.is_empty():
+			var places := {}  # recurso -> quantos lugares dele estão no país
+			for o in hub.registry.Occurrences(0):
+				if inside.occurrences.has(int(o.id)):
+					places[int(o.type_id)] = places.get(int(o.type_id), 0) + 1
+			rows = rows.filter(func(t): return places.has(int(t.id)) or inside.goods.has(int(t.id)))
+			for t in rows:
+				t["count"] = places.get(int(t.id), 0)
+				t["made_here"] = inside.goods.has(int(t.id))
+		panel.show_country("" if _country == 0 else String(hub.registry.Name(_country)), every_country)
 		panel.show_types(rows, type_id)
 		panel.show_type(current)
 		panel.show_occurrences(mine, occurrence_id)
 		panel.show_occurrence(_occurrence())
 		if panel._made:
 			var t: int = clock.shown() if clock != null else 9223372036854775807
-			panel.show_made(hub.registry.Recipes().filter(func(r): return int(r.output_id) == type_id).map(func(r): return String(r.name)),
+			panel.show_made(uses.get(type_id, []),
 				hub.registry.GoodMakers(type_id, t), current.unit)
 		shown = mine
 		if generator != null:
@@ -424,11 +501,14 @@ func refresh() -> void:
 				shown = mine.filter(func(o): return o.origin != "gerada" or o.fixed)
 	var rec_view: bool = rec and (not panel.visible or type_id == 0)
 	var units := {}
+	var renewables := {}
 	if rec_view:
 		_draw_rec()  # desfazer e refazer também mudam as áreas
 		shown = hub.registry.Occurrences(0).filter(func(o): return o.kind == "ponto" and not rec_hidden.has(int(o.type_id)))
 		for t in rec_entries:
 			units[int(t.id)] = String(t.unit)
+			if t.renewable:
+				renewables[int(t.id)] = true
 	if TerritoryEditor.is_resource(territories.territory_level):
 		# Desfazer a criação da área que está sendo pintada encerra a pintura.
 		if territories.painting_territory and hub.registry.OccurrenceType(territories.territory_owner) == 0:
@@ -446,7 +526,7 @@ func refresh() -> void:
 		var title: String = o.type if o.name == "" else "%s · %s" % [o.name, o.type]
 		if rec_view:  # no Rec, a quantidade vai junto do nome (sem ela, ninguém extrai)
 			var reserve := float(o.get("reserve", NAN))
-			title += " · " + ("sem quantidade" if is_nan(reserve) else ResourcePanel._plain(reserve) + (" " + units.get(int(o.type_id), "") if units.get(int(o.type_id), "") != "" else ""))
+			title += " · " + ("renovável" if renewables.has(int(o.type_id)) else "sem quantidade" if is_nan(reserve) else ResourcePanel._plain(reserve) + (" " + units.get(int(o.type_id), "") if units.get(int(o.type_id), "") != "" else ""))
 		var color := ResourcePanel._color(o.rgb)
 		items.append({"place_id": o.id, "lat": at.x, "lon": at.y, "radius_km": 0.0,
 			"color": Color.WHITE if int(o.id) == occurrence_id else color, "label": ("◆ " if o.kind == "ponto" else "") + title})

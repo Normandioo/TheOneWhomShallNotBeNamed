@@ -123,6 +123,27 @@ public partial class Registry
 
     // ---- campos ----
 
+    /// Os valores dos campos por data (A06: governo e os outros campos mudam no tempo). Cada valor vale a partir de t; o vigente numa data é o
+    /// último até ela. 'unfilled' é "deixou de estar preenchido" a partir de t. Os valores de antes desta migração valem desde sempre.
+    const string FieldHistoryMigration = """
+        create table field_value_new(
+            entity_id integer not null references entity(id),
+            field_id integer not null references field_def(id),
+            t integer not null,
+            state text not null check (state in ('known','unknown','na','unfilled')),
+            num real,
+            text text,
+            recorded_at integer not null default (unixepoch()),
+            primary key (entity_id, field_id, t));
+        insert into field_value_new(entity_id, field_id, t, state, num, text)
+            select entity_id, field_id, -9223372036854775808, state, num, text from field_value;
+        drop table field_value;
+        alter table field_value_new rename to field_value;
+        """;
+
+    /// A data em que a ficha lê e grava os campos (a data mostrada; o DomainHub a mantém). Always = sem relógio: um valor só, como antes.
+    public long FieldTime { get; set; } = Always;
+
     /// Definições dos campos que se aplicam a esse tipo, na ordem do cadastro (os personalizados vêm depois).
     public Array<Dictionary> FieldsFor(string kind) => new(
         _db.Rows("select d.code, d.label, d.hint, d.type, d.unit, d.options, d.is_custom, d.min_value, d.max_value from field_def d " +
@@ -173,7 +194,7 @@ public partial class Registry
             return;
         }
         value = value.Trim();
-        if (value.Length == 0) { _db.Run("delete from field_value where entity_id = @0 and field_id = @1", id, fid); return; }
+        if (value.Length == 0) { Upsert(id, fid, "unfilled", null, null); return; }
         switch (type)
         {
             case "number":
@@ -199,7 +220,8 @@ public partial class Registry
     /// Estado e valor gravados de um campo ("unfilled" e "" se não há), no mesmo formato da ficha: para a interface mostrar o que ficou de verdade.
     public Dictionary GetField(long id, string code)
     {
-        var v = _db.Rows("select d.type, v.state, v.num, v.text from field_value v join field_def d on d.id = v.field_id where v.entity_id = @0 and d.code = @1", id, code);
+        var v = _db.Rows("select d.type, v.state, v.num, v.text from field_value v join field_def d on d.id = v.field_id where v.entity_id = @0 and d.code = @1 " +
+                         "and " + FieldAt("@2") + " and v.state <> 'unfilled'", id, code, FieldTime);
         if (v.Count == 0) return new Dictionary { ["state"] = "unfilled", ["value"] = "" };
         return new Dictionary { ["state"] = Str(v[0][1]), ["value"] = Str(v[0][1]) == "known" ? FieldText(Str(v[0][0]), v[0][2], v[0][3]) : "" };
     }
@@ -210,8 +232,13 @@ public partial class Registry
         : Str(text);
 
     void Upsert(long entity, long field, string state, double? num, string? text) =>
-        _db.Run("insert into field_value(entity_id, field_id, state, num, text) values (@0, @1, @2, @3, @4) " +
-                "on conflict(entity_id, field_id) do update set state = @2, num = @3, text = @4", entity, field, state, num, text);
+        _db.Run("insert into field_value(entity_id, field_id, t, state, num, text) values (@0, @1, @5, @2, @3, @4) " +
+                "on conflict(entity_id, field_id, t) do update set state = @2, num = @3, text = @4, recorded_at = unixepoch()",
+                entity, field, state, num, text, FieldTime);
+
+    /// O valor vigente na data (parâmetro SQL) de cada campo: a versão mais recente até ela (v = field_value).
+    internal static string FieldAt(string param) =>
+        "v.t = (select max(t) from field_value where entity_id = v.entity_id and field_id = v.field_id and t <= " + param + ")";
 
     // ---- etiquetas ----
 
@@ -282,7 +309,8 @@ public partial class Registry
             names.Add(new Dictionary { ["id"] = Convert.ToInt64(r[0]), ["name"] = Str(r[1]), ["role"] = Str(r[2]), ["from"] = Convert.ToInt64(r[3]),
                                        ["to"] = Convert.ToInt64(r[4]), ["lang"] = Str(r[5]) });
 
-        var values = _db.Rows("select d.code, v.state, v.num, v.text from field_value v join field_def d on d.id = v.field_id where v.entity_id = @0", id)
+        var values = _db.Rows("select d.code, v.state, v.num, v.text from field_value v join field_def d on d.id = v.field_id where v.entity_id = @0 " +
+                              "and " + FieldAt("@1") + " and v.state <> 'unfilled'", id, t)
                         .ToDictionary(r => Str(r[0]), r => r);
         var fields = new GArray();
         var computedNow = ComputedFields(id, t);
@@ -341,7 +369,7 @@ public partial class Registry
         {
             long copy = Create(Str(e[0][0]), newName);
             _db.Run("update entity set summary = @0 where id = @1", e[0][1], copy);
-            _db.Run("insert into field_value(entity_id, field_id, state, num, text) select @1, field_id, state, num, text from field_value where entity_id = @0", id, copy);
+            _db.Run("insert into field_value(entity_id, field_id, t, state, num, text) select @1, field_id, t, state, num, text from field_value where entity_id = @0", id, copy);
             _db.Run("insert into entity_tag(entity_id, tag) select @1, tag from entity_tag where entity_id = @0", id, copy);
             _db.Run("insert into division_name(entity_id, level, name) select @1, level, name from division_name where entity_id = @0", id, copy);
             if (copyLinks)

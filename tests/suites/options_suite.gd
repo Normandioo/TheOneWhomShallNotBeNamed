@@ -179,9 +179,9 @@ func run() -> void:
 	options.open("ajuda")
 	options.tutorial_buttons["povoados"].pressed.emit()
 	await frames(5)
-	if options.visible or not main._dock["settlements"].visible or overlay.steps.size() != 7:
+	if options.visible or not main._dock["settlements"].visible or overlay.steps.size() != 8:
 		return fail("'Ver' dos povoados abre a ferramenta e o tutorial: %d passos" % overlay.steps.size())
-	if not await _walk("povoados", [0, 1, 2, 6]):  # as abas do povoado precisam de um povoado: aqui o mundo não tem
+	if not await _walk("povoados", [0, 1, 2, 6, 7]):  # as abas do povoado precisam de um povoado: aqui o mundo não tem
 		return
 	main.production.set_open(false)
 	settings.set_value("offer_tool_tutorials", false)
