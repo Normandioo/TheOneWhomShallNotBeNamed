@@ -103,6 +103,7 @@ public partial class Registry : RefCounted
         ProfilesMigration,  // RegistryProfiles.cs
         NoRecipesMigration,  // RegistryProduction.cs
         CityEconomyMigration,  // RegistryProduction.cs
+        ChronicleMigration,  // RegistryChronicle.cs
     };
 
     WorldDb _db = new();
@@ -227,6 +228,7 @@ public partial class Registry : RefCounted
         long dup = Convert.ToInt64(_db.Scalar(
             "select count(*) from relation where type = @0 and src = @1 and dst = @2 and valid_from < @4 and @3 < valid_to", type, src, dst, from, to));
         if (dup > 0) throw new ArgumentException($"vínculo {type} {src}->{dst} já existe nesse período");
+        if (type.StartsWith(Dip)) RefuseSecondSituation(src, dst, from, to);  // RegistryChronicle.cs
         return _db.Insert("insert into relation(type, src, dst, valid_from, valid_to) values (@0, @1, @2, @3, @4)", type, src, dst, from, to);
     }
 

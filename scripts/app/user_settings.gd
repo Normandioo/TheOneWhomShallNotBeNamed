@@ -6,7 +6,7 @@ signal changed(key: String)
 
 ## O que o menu Opções mostra e "Restaurar padrões" devolve.
 const OPTIONS := {
-	"window_mode": "maximizada", "ui_scale": 1.0, "max_fps": 60, "vsync": true,
+	"window_mode": "maximizada", "theme": "clara", "ui_scale": 1.0, "max_fps": 60, "vsync": true,
 	"orbit_speed": 1.0, "zoom_speed": 1.0,
 	"remember_overlays": true, "remember_map": true,
 	"autosave_seconds": 30, "remember_hud": true, "tooltips": true,
@@ -15,7 +15,7 @@ const OPTIONS := {
 ## O que o jogo lembra por conta própria ("Restaurar padrões" não mexe).
 const MEMORY := {
 	"tutorial_asked": false, "seen_tools": [],
-	"hud_minimized": false, "legend": true, "country_names": true, "rivers": false, "area_overlay": "",
+	"menu_open": false, "legend": true, "country_names": true, "rivers": false, "area_overlay": "",
 	"map_layer": 0, "map_level": "pais", "map_subdivisions": false,
 }
 

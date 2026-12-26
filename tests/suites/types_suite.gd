@@ -32,7 +32,7 @@ func _ui() -> void:
 	hub.search._query.text = "Castelo"
 	hub.search._on_new(kinds.find("fortaleza"))
 	var id: int = hub.current()
-	if id == 0 or hub.registry.Kind(id) != "fortaleza" or hub.sheet._title.text != "Ficha · Fortaleza":
+	if id == 0 or hub.registry.Kind(id) != "fortaleza" or hub.sheet._title.text != "Fortaleza":
 		return fail("criar uma Fortaleza pelo menu abre a ficha do tipo novo: " + hub.sheet._title.text)
 	var fields: Array = hub.registry.FieldsFor("fortaleza")
 	if fields.size() != 1 or not hub.registry.LinkTypesFor("fortaleza").any(func(t): return t.code == "protege"):

@@ -49,8 +49,7 @@ func run() -> void:
 		hub.open(aren)
 		await frames(3)
 		main.windows.close_window()
-		if key == "territorio":
-			hub.open(aren)
+		hub.open(aren)  # fechar a ficha tira a seleção
 		await frames(3)
 		tutorials.request(key)
 		await frames(6)
@@ -77,15 +76,16 @@ func run() -> void:
 	await frames(4)
 	tutorials.request("alto")
 	await frames(6)
-	overlay.show_step(3)  # minimizar
+	main.top_hud.set_minimized(false)
+	overlay.show_step(0)  # fechar o menu
 	await frames(6)
 	if overlay.done or overlay.blocking():
 		return fail("o passo começa por fazer, sem segurar a tela")
-	await _click(main.top_hud._fold)
+	await _click(main.top_hud.toggle_button)
 	await frames(4)
 	if not main.top_hud.minimized or not overlay.visible or not overlay.done or not overlay.try_label.text.begins_with("✓ Feito"):
-		return fail("o clique minimiza com o tutorial aberto, e o passo marca feito: minimizado %s, feito %s" % [main.top_hud.minimized, overlay.done])
-	await _click(main.top_hud._expand)
+		return fail("o clique fecha o menu com o tutorial aberto, e o passo marca feito: minimizado %s, feito %s" % [main.top_hud.minimized, overlay.done])
+	await _click(main.top_hud.toggle_button)
 	await frames(4)
 	tutorials.request("mapas")
 	await frames(6)
@@ -168,7 +168,7 @@ func run() -> void:
 		return fail("sem seleção, o aviso do que falta: %s" % overlay.text_label.text)
 	hub.open(aren)
 	await frames(2)
-	main.windows.press("povo")
+	main.windows.press_page("povo")
 	await frames(8)
 	if overlay.asking or tutorials.current != "povo" or overlay.steps.is_empty():
 		return fail("aberta a página, o tutorial começa sozinho: atual '%s'" % tutorials.current)
@@ -203,31 +203,30 @@ func run() -> void:
 	_close_all()
 	main.settings.set_value("seen_tools", [])
 	hub.deselect()
-	hub.sheet.wanted_page = "Ficha"  # a ficha reabre na última categoria usada
 	await frames(3)
 	hub.open(aren)
 	await frames(5)
 	if not overlay.asking or tutorials.current != "ficha" or overlay.blocking():
 		return fail("abrir a ficha pela primeira vez oferece o tutorial dela: atual '%s'" % tutorials.current)
-	main.windows.press("povo")
+	main.windows.press_page("povo")
 	await frames(5)
 	if not overlay.asking or tutorials.current != "povo":
 		return fail("trocar de página troca a pergunta: atual '%s'" % tutorials.current)
 	overlay.no_button.pressed.emit()
-	main.windows.press("governo")
+	main.windows.press_page("governo")
 	await frames(5)
-	main.windows.press("povo")
+	main.windows.press_page("povo")
 	await frames(5)
 	if tutorials.current == "povo":
 		return fail("respondido, o menu Povo não pergunta de novo")
 	overlay.close()
 	tutorials.current = ""
-	main.windows.toggle_registry()
+	main.windows.toggle("search")
 	await frames(5)
 	if tutorials.current != "registros":
 		return fail("os Registros também oferecem: atual '%s'" % tutorials.current)
 	overlay.never_button.pressed.emit()
-	main.windows.press("ficha")
+	main.windows.press_page("ficha")
 	await frames(5)
 	if overlay.visible or main.settings.value("offer_tool_tutorials"):
 		return fail("'não perguntar mais' vale para todos os menus")

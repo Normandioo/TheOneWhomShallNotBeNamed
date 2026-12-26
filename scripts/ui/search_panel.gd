@@ -16,7 +16,7 @@ signal society_requested(name: String)
 signal calendars_requested
 signal types_requested
 signal rules_requested
-signal tutorial_requested  # o botão "?" do cabeçalho
+signal tutorial_requested  # o botão "?" da barra da janela
 signal summary_changed(text: String)  # "4 países · 31 cadastros", para a barra de cima
 
 const WIDTH := 280
@@ -60,26 +60,6 @@ func _init() -> void:
 	var box := VBoxContainer.new()
 	add_child(box)
 
-	var head := HBoxContainer.new()
-	box.add_child(head)
-	var title := Label.new()
-	title.text = "Lista geral"
-	UiKit.style_heading(title)
-	title.add_theme_font_size_override("font_size", 18)
-	title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	head.add_child(title)
-	var help := Button.new()
-	help.text = "?"
-	help.custom_minimum_size.x = 30
-	help.tooltip_text = "Ver o que cada botão da Lista geral faz"
-	help.pressed.connect(func() -> void: tutorial_requested.emit())
-	head.add_child(help)
-	var fold := Button.new()
-	fold.icon = UiIcons.get_icon("close", 16)
-	fold.flat = true
-	fold.tooltip_text = "Fechar a Lista geral · O"
-	fold.pressed.connect(func() -> void: hide())
-	head.add_child(fold)
 	_query = LineEdit.new()
 	_query.placeholder_text = "Buscar por nome"
 	_query.clear_button_enabled = true
@@ -207,10 +187,10 @@ func _add_page(key: String, icon_name: String, page_name: String, kinds: Array, 
 	header.alignment = HORIZONTAL_ALIGNMENT_LEFT
 	header.icon = UiIcons.get_icon(icon_name, 16)
 	UiKit.tint_icon(header, icon_name)
-	header.add_theme_color_override("font_color", UiKit.BRASS)
-	header.add_theme_color_override("font_pressed_color", UiKit.BRASS)
+	header.add_theme_color_override("font_color", UiKit.ACCENT)
+	header.add_theme_color_override("font_pressed_color", UiKit.ACCENT)
 	header.add_theme_color_override("font_hover_color", UiKit.FOCUS)
-	header.add_theme_font_override("font", UiKit.heading_font())
+	header.add_theme_font_override("font", UiKit.bold_font())
 	section.add_child(header)
 	var tree := Tree.new()
 	tree.name = page_name
@@ -349,7 +329,7 @@ func _group(tree: Tree, root: TreeItem, text: String, expanded: bool) -> TreeIte
 	var g := tree.create_item(root)
 	g.set_text(0, text)
 	g.set_selectable(0, false)
-	g.set_custom_color(0, UiKit.BRASS)
+	g.set_custom_color(0, UiKit.ACCENT)
 	g.collapsed = not expanded
 	return g
 

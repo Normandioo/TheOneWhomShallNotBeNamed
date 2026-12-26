@@ -84,7 +84,7 @@ func _close() -> void:
 
 
 func _button(text: String) -> Button:
-	return _find_button(sheet, text)  # as ações de território ficam na barra abaixo do cabeçalho, fora do corpo das abas
+	return _find_button(sheet.page_windows["Território"], text)
 
 
 func _find_button(node: Node, text: String) -> Button:
@@ -122,6 +122,7 @@ func run() -> void:
 	var dravia: int = reg.Create("pais", "Dravia")
 	var povo: int = reg.Create("etnia", "Povo")
 	hub.open(aren)
+	open_pages(sheet, ["Território"])
 	if palettes.is_empty() or palettes.back().map(func(e): return e.id).has(povo) or palettes.back().size() < 2:
 		return fail("a paleta deveria ter só os países: %s" % [palettes.back() if not palettes.is_empty() else []])
 	var botao := _button("Pintar território")
@@ -231,7 +232,8 @@ func run() -> void:
 	if terr.painting_territory or tpanel.visible or painting_events.back() != false:
 		return fail("Esc termina o modo pintar")
 	hub.open(aren)
-	if not "\n".join(_texts(sheet._body, [])).contains("km²"):
+	open_pages(sheet, ["Território"])
+	if not "\n".join(_texts(sheet.page_windows["Território"], [])).contains("km²"):
 		return fail("a ficha mostra a área pintada")
 	if _button("Apagar").disabled:
 		return fail("com território, 'Apagar território' liga")

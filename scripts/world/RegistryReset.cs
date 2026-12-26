@@ -29,6 +29,7 @@ public partial class Registry
         long count = Convert.ToInt64(_db.Scalar("select count(*) from doomed"));
         const string In = " in (select id from doomed)";
         _db.Run($"delete from relation where src{In} or dst{In}");
+        _db.Run("delete from chronicle_country where entity_id" + In);  // o acontecimento fica na crônica, sem o país
         _db.Run("delete from calendar_use where entity_id" + In);
         _db.Run("delete from presence where entity_id" + In);
         _db.Run($"delete from distribution_share where distribution_id in (select id from distribution where subject_id{In})");

@@ -62,13 +62,18 @@ static func of(key: String, m) -> Array:
 		"alto": return _top(m)
 		"tempo": return _time(m)
 		"mapas": return _modes(m)
-		"ficha": return _sheet_general(m)
+		"ficha": return _sheet_summary(m)
+		"dados": return _sheet_general(m)
 		"governo": return _government(m)
 		"povo": return _people(m)
 		"populacao": return _population(m)
 		"pg_territorio": return _sheet_territory(m)
+		"divisoes": return _divisions(m)
+		"lugares": return _places(m)
+		"cidades": return _cities(m)
 		"pg_calendarios": return _sheet_calendars(m)
 		"registros": return _registry(m)
+		"cronica": return _chronicle(m)
 		"sobreposicoes": return _overlays(m)
 		"territorio": return _brush(m)
 		"relevo": return _relief(m)
@@ -85,21 +90,21 @@ static func _basic(m) -> Array:
 	return [
 		step("Girar o globo", "Arraste com o mouse para girar o globo. Use a roda para aproximar e afastar.", [],
 			"arraste o globo ou use a roda agora.", func(): return [snappedf(m.globe.camera.yaw, 0.05), snappedf(m.globe.camera.target_dist, 0.05)]),
-		step("Escolha um país", "Clique num país no mapa. O alto à esquerda passa a mostrar o emblema e os números dele.", [these([top])],
-			"clique num país.", func(): return m.domains.current(), {"tip": "Clicar num número do alto abre a categoria dele."}),
-		step("As categorias", "Cada botão abre uma janela à esquerda: Ficha, Relações, Culturas, População e assim por diante. Só uma fica aberta por vez.",
-			[these(top.category_buttons.values()), these([top])], "abra uma categoria e feche pelo mesmo botão.", func(): return m.windows.window_open(),
+		step("Escolha um país", "Clique num território no mapa: a ficha dele abre, para ver e mudar. Fechar a ficha tira a seleção.", [],
+			"clique num país.", func(): return m.domains.current()),
+		step("As janelas", "Cada botão do Menu abre uma janela: Mapas, Países, Crônica, Recursos, Economia… Várias ficam abertas juntas: arraste pela barra de título, estique pelo canto.",
+			[these(top.window_buttons.values()), these([top])], "abra uma janela e feche pelo mesmo botão.", func(): return m.windows.window_open(),
 			{"tip": "Cada janela tem um botão ? com o tutorial dela."}),
 		step("Pintar no mapa", "Aperte Pintar território (ou a tecla T). Escolha o que vai pintar, desenhe e conclua no ✓. Depois dê o nome.", [these([m.tool_panel])],
 			"abra Pintar território e depois cancele ou conclua.", func(): return [m.territories.painting_territory, m._dock["region_card"].visible], {"tip": "Ctrl+Z desfaz."}),
-		step("Os mapas", "Aqui você troca o que o globo mostra: países, subdivisões, culturas, religiões, relevo, clima e outros.", [these([m.mode_rail])],
-			"clique em outro modo de mapa.", func(): return [m.layer, m.territories.territory_level]),
+		step("Os mapas", "A janela Mapas troca o que o globo mostra: países, subdivisões, culturas, religiões, relevo, clima e outros.", [these([m.mode_rail])],
+			"clique em outro modo de mapa.", func(): return [m.layer, m.territories.territory_level], {"prep": m.mode_rail.show}),
 		step("Mapa plano e Medir", "Mapa plano (tecla M) mostra o mundo num mapa plano, com as mesmas camadas e cadastros do globo. Medir é a régua: clique nos pontos e a distância pela superfície aparece no quadro do ponto fixado.",
 			[these([m.tool_panel.flat_toggle, m.tool_panel.ruler_toggle])], "ligue o Mapa plano e desligue de novo.", func(): return m.globe.flat,
 			{"tip": "Na régua, Backspace tira o último ponto e Esc encerra."}),
-		step("Tempo, busca e mundo", "Pause ou avance o tempo, busque qualquer nome, abra a Lista geral e o menu Mundo.", [these([m.tool_panel.world_block])],
-			"abra a Lista geral.", func(): return m._dock["search"].visible, {"tip": "Os ícones de aviso logo abaixo mostram o que falta no país selecionado."}),
-		step("Pronto", "Você já sabe o básico. Todos os tutoriais estão em Opções → Ajuda; o botão ? no alto à direita leva até lá.", [], "",
+		step("Busca e mundo", "Busque qualquer nome, abra a Lista geral e o menu Mundo. O tempo fica no alto à direita.", [these([top.window_buttons["search"], m.tool_panel.menu_items])],
+			"abra a Lista geral.", func(): return m._dock["search"].visible, {"tip": "Os avisos na ficha dizem o que falta no país."}),
+		step("Pronto", "Você já sabe o básico. Todos os tutoriais estão em Opções → Ajuda; o botão ? no fim do Menu leva até lá.", [], "",
 			Callable(), {"tip": "As opções ficam em Mundo → Opções."}),
 	]
 
@@ -107,22 +112,21 @@ static func _basic(m) -> Array:
 static func _top(m) -> Array:
 	var top = m.top_hud
 	return [
-		step("O emblema", "Mostra o que está selecionado, na cor dele. Clicar abre a ficha. O ✕ tira a seleção (Esc também). Sem seleção, mostra o Mundo.",
-			[these([top._emblem]), these([top])], "selecione um país no mapa.", func(): return m.domains.current()),
-		step("Os números", "População, área, subdivisões, cidades e a maior cultura, religião e idioma do selecionado. Número em amarelo está faltando.",
-			[these(top.stat_buttons), these([top])], "clique num número para abrir a categoria dele.", func(): return m.domains.sheet.active_page() if m.domains.sheet.visible else ""),
-		step("As categorias", "Ficha, Relações, Culturas, População, Território, Recursos, Economia e Calendários. Os apagados precisam de um país selecionado.",
-			[these(top.category_buttons.values()), these([top])], "abra e feche uma categoria.", func(): return m.windows.window_open()),
-		step("Minimizar", "O botão ^ recolhe o alto numa faixa fina com o nome; a seta da faixa traz de volta.", [these([top._fold]), these([top._expand])],
-			"minimize e depois expanda.", func(): return top.minimized),
-		step("Avisos", "Os ícones amarelos, no alto à direita, aparecem quando falta algo no selecionado: território, população total, subdivisões sem área. Clicar leva ao lugar certo.",
-			[these([m.windows.alerts]), these([m.tool_panel.world_block])], "passe o mouse sobre um aviso para ler.", Callable()),
+		step("O menu", "O botão Menu abre e fecha a fileira das janelas. Com ela fechada, ficam na tela só o tempo e as ferramentas.",
+			[these([top.toggle_button])], "feche e abra o menu.", func(): return top.minimized),
+		step("As janelas", "Uma janela para cada assunto: Mapas, Países, Cidades, Crônica, Recursos, Economia e Lista geral.",
+			[these(top.window_buttons.values()), these([top])], "abra e feche uma janela.", func(): return m.windows.window_open()),
+		step("A ficha", "Clique num território para ver e mudar o que é dele. Cada linha resume um assunto; o botão no fim dela abre a janela dele. Fechar a ficha (ou Esc) tira a seleção.",
+			[these([m.domains.sheet])], "clique num país no mapa.", func(): return m.domains.current()),
+		step("Avisos", "No começo da ficha aparece o que falta: território, população total, subdivisões sem área. Clicar leva ao lugar certo.",
+			[these([m.windows.alerts]), these([m.domains.sheet])], "clique num aviso.", Callable()),
 	]
 
 
 static func _time(m) -> Array:
 	var bar = m.time_bar
 	var block = func(): return m.tool_panel.world_block
+	var menu = func(): return m.top_hud.menu
 	return [
 		step("Pausar e continuar", "O botão ▶ faz o tempo do mundo correr; apertar de novo pausa. A data aparece ao lado.", [these([bar._play])],
 			"ligue o tempo e pause de novo.", func(): return m.clock.running),
@@ -132,13 +136,13 @@ static func _time(m) -> Array:
 			[named(block, ["Calendário:"])], "abra a janelinha do relógio.", func(): return bar._window.visible),
 		step("Avançar", "Abre os saltos: +1 hora, +1 dia, +7 dias, +1 mês e +1 ano. Os meses que passam fazem as cidades produzirem.",
 			[named(block, ["Avançar…"])], "abra os saltos de tempo.", Callable()),
-		step("Buscar", "Procura cadastros, lugares e nomes, até os antigos (Ctrl+F).", [named(block, ["Buscar…"])],
+		step("Buscar", "Procura cadastros, lugares e nomes, até os antigos (Ctrl+F).", [named(menu, ["Buscar"])],
 			"clique em Buscar e digite um nome.", func(): return m._dock["search"].query()),
-		step("Lista geral", "A árvore com todos os cadastros do mundo, por tipo (tecla O).", [named(block, ["Lista geral"])],
+		step("Lista geral", "A árvore com todos os cadastros do mundo, por tipo (tecla O).", [named(menu, ["Lista geral"])],
 			"abra a Lista geral.", func(): return m._dock["search"].visible),
 		step("Menu Mundo", "Opções, Tipos/campos/vínculos, Regras, Calendários, e exportar ou importar o mundo (uma pasta .world).",
-			[named(block, ["Mundo"])], "abra o menu para ver os itens.", Callable(), {"tip": "Importar troca o mundo atual: exporte antes se quiser guardá-lo."}),
-		step("Ajuda", "O ? leva a Opções → Ajuda, com todos os tutoriais. F1 mostra a lista de atalhos.", [named(block, ["Ajuda"])]),
+			[named(menu, ["Mundo"])], "abra o menu para ver os itens.", Callable(), {"tip": "Importar troca o mundo atual: exporte antes se quiser guardá-lo."}),
+		step("Ajuda", "O ? leva a Opções → Ajuda, com todos os tutoriais. F1 mostra a lista de atalhos.", [named(menu, ["Ajuda"])]),
 	]
 
 
@@ -147,19 +151,21 @@ static func _modes(m) -> Array:
 	var mode = func(): return [m.layer, m.territories.territory_level, m.territories.subdivisions_view]
 	return [
 		step("Modos de mapa", "O título diz o que o globo está mostrando agora.", [these([rail])]),
-		step("Político", "Pol mostra os países. Clicar num país no mapa o seleciona.", [these([rail._level_buttons["pais"]])], "clique em Pol.", mode),
-		step("Subdivisões", "Sub reparte o país selecionado nas subdivisões dele, cada uma na sua cor; os outros ficam em cinza.", [these([rail._level_buttons["subdivisoes"]])],
-			"com um país selecionado, clique em Sub.", mode),
-		step("Culturas no mapa", "Rel, Cul, Etn, Raç e Idi mostram as áreas de religião, cultura, etnia, raça e idioma. Clicar numa área abre o cadastro dela.",
+		step("Político", "Países mostra cada país na sua cor. Clicar num país no mapa o seleciona.", [these([rail._level_buttons["pais"]])], "clique em Países.", mode),
+		step("Subdivisões", "Reparte o país selecionado nas subdivisões dele, cada uma na sua cor; os outros ficam em cinza.", [these([rail._level_buttons["subdivisoes"]])],
+			"com um país selecionado, clique em Subdivisões.", mode),
+		step("Culturas no mapa", "Religiões, Culturas, Etnias, Raças e Idiomas mostram as áreas de religião, cultura, etnia, raça e idioma. Clicar numa área abre o cadastro dela.",
 			[these([rail._level_buttons["religiao"], rail._level_buttons["cultura"], rail._level_buttons["etnia"], rail._level_buttons["raca"], rail._level_buttons["idioma"]])],
 			"abra o mapa de culturas.", mode),
-		step("Biomas", "Bio mostra todos os biomas da camada editável: nasce igual ao mapa do Gleba e muda quando você pinta biomas pela barra Esculpir relevo.",
-			[these([rail._level_buttons["bioma"]])], "clique em Bio.", mode),
-		step("Recursos", "Rec mostra todos os recursos da natureza juntos, cada um na sua cor, com os pontos marcados. A legenda acima dos modos liga e desliga cada recurso; clicar num lugar abre o recurso no painel.",
-			[these([rail._level_buttons["recursos"]])], "clique em Rec.", func(): return m.resources.rec),
-		step("Satélite e visão geral", "O primeiro ícone da linha Planeta abre as vistas do planeta (satélites e o mapa político); a bolinha marca a atual.",
+		step("Biomas", "Mostra todos os biomas da camada editável: nasce igual ao mapa do Gleba e muda quando você pinta biomas pela barra Esculpir relevo.",
+			[these([rail._level_buttons["bioma"]])], "clique em Biomas.", mode),
+		step("Relações entre países", "Pinta cada país na cor da relação dele com o país selecionado: aliado, inimigo, vassalo… Clique noutro país para ver as dele. Consultando uma data passada, valem as relações daquela data.",
+			[these([rail._level_buttons["relacoes"]])], "clique em Relações.", func(): return m.territories.relations_view),
+		step("Recursos", "Mostra todos os recursos da natureza juntos, cada um na sua cor, com os pontos marcados. A legenda no canto direito liga e desliga cada recurso; clicar num lugar abre o recurso no painel.",
+			[these([rail._level_buttons["recursos"]])], "clique em Recursos.", func(): return m.resources.rec),
+		step("Satélite e visão geral", "O botão Satélite, em Planeta, abre as vistas do planeta (satélites e o mapa político); a bolinha marca a atual.",
 			[these([rail._group_buttons["Visão geral"]])], "escolha uma vista.", mode),
-		step("Planeta", "Relevo, clima, ecologia, solos, hidrologia, geologia e organização. Cada ícone abre a lista das camadas do grupo.",
+		step("Planeta", "Relevo, clima, ecologia, solos, hidrologia, geologia e organização. Cada botão abre a lista das camadas do grupo.",
 			[these(rail._group_buttons.values().filter(func(b): return b != rail._group_buttons["Visão geral"]))], "abra um grupo e escolha uma camada.", mode),
 		step("Sobreposições", "Abre o painel com o que vai por cima do mapa: legenda, nomes, rios, áreas e marcadores.", [these([rail._overlays])],
 			"abra as Sobreposições.", func(): return m._presence.visible),
@@ -177,6 +183,21 @@ static func _sheet_value(m, what: String) -> Callable:
 			return null
 		var s = m.domains.registry.Sheet(id, m.domains.shown_t)
 		return null if s == null else str(s[what])
+
+
+static func _sheet_summary(m) -> Array:
+	var sheet = m.domains.sheet
+	return [
+		step("O cabeçalho", "O nome e a cor do cadastro. Escreva para corrigir a grafia do nome; clique no quadrado para mudar a cor no mapa.",
+			[these([sheet._banner])], "abra a cor e feche sem mudar.", Callable()),
+		step("Uma linha por assunto", "Cada linha resume um assunto. Clicar nela abre alguns fatos ali mesmo.",
+			[func() -> Array: return sheet.overview.lines.values().map(func(l): return l.fold)], "abra a linha Território.",
+			func(): return sheet.overview.lines.values().map(func(l): return l.facts.visible)),
+		step("As janelas", "O botão no fim da linha abre a janela do assunto: ali fica a lista inteira e se muda tudo.",
+			[func() -> Array: return sheet.overview.lines.values().map(func(l): return l.open)], "abra a janela Território.",
+			func(): return sheet.PAGES.keys().filter(sheet.is_page_open)),
+		step("Os botões de baixo", "Ver no mapa, pintar o território, desenhar a fronteira, duplicar e excluir.", [these(sheet._tools.values())]),
+	]
 
 
 static func _sheet_general(m) -> Array:
@@ -206,9 +227,11 @@ static func _government(m) -> Array:
 		return [relations]
 	var out: Array = []
 	if String(sheet._sheet.get("kind", "")) in ["provincia", "municipio"]:
-		out.append(step("Pertence a", "A cadeia até o país. Clicar num nome abre a ficha dele. Digite no campo para trocar o país ou a subdivisão de cima; o ✕ tira o vínculo (a pintura continua). No alto da ficha, Como se chama muda o nome do tipo só desta.",
+		out.append(step("Pertence a", "A cadeia até o país. Clicar num nome abre a ficha dele. Digite no campo para trocar o país ou a subdivisão de cima; o ✕ tira o vínculo (a pintura continua). No alto da ficha, o campo ao lado de voltar muda o nome do tipo só desta.",
 			[box(page, "Pertence a")], "clique no nome do país.", func(): return m.domains.current()))
-	out.append(step("Ações rápidas", "Pintar território abre o pincel no território deste cadastro.", [these([sheet._actions])], "", Callable()))
+	if sheet.diplomacy_card != null:
+		out.append(step("Diplomacia", "Com quem este país é aliado, inimigo, vassalo… Busque outro país, escolha a relação e a data em que ela começa. Clicar num país da lista muda ou encerra a relação e mostra o histórico. Quem não está na lista é neutro.",
+			[box(page, "Diplomacia")], "busque outro país.", func(): return sheet.open_relation))
 	out.append(relations)
 	return out
 
@@ -254,7 +277,7 @@ static func _sheet_territory(m) -> Array:
 	var sheet = m.domains.sheet
 	return [
 		step("Pintar", "Pintar território abre o pincel. Pincel de fronteira desenha o limite à mão.",
-			[these([sheet._actions, sheet._boundary_brush])], "abra o pincel e conclua no ✓.", func(): return m.territories.painting_territory),
+			[named(page, ["Pintar território"])], "abra o pincel e conclua no ✓.", func(): return m.territories.painting_territory),
 		step("Área e cor", "A área pintada, o quadrado da cor no mapa e Apagar, que tira todo o território deste cadastro (Ctrl+Z desfaz).",
 			[box(page, "Território"), box(page, "Área no mapa")], "abra a cor e feche sem mudar.", Callable()),
 	] + ([
@@ -262,19 +285,46 @@ static func _sheet_territory(m) -> Array:
 			[named(page, ["Dividir"]), box(page, "Território")], "", Callable()),
 	] if String(sheet._sheet.get("kind", "")) in ["pais", "provincia", "municipio"] else []) + ([
 		step("Reivindicação", "Pintar reivindicação pinta o que este país reivindica, inclusive sobre outro país: a fronteira não muda. A seção diz quanto ele reivindica de quem; no mapa, as reivindicações aparecem em listras (Sobreposições → Reivindicações).",
-			[named(func(): return m.domains.sheet, ["Pintar reivindicação"]), box(page, "Território")], "", Callable()),
-	] if String(sheet._sheet.get("kind", "")) == "pais" else []) + ([
-		step("Subdivisões", "A lista das subdivisões daqui. Clicar num nome abre a linha ali mesmo: nome, como se chama, população, área e cor, pintar, ver no mapa, ficha completa e excluir. No mapa de subdivisões, clicar numa delas abre a linha.",
-			[box(page, "Subdivisões")], "clique numa subdivisão da lista.", func(): return sheet.open_division),
-		step("Nova divisão", "＋ Pintar divisão abre o pincel; depois o cartão pergunta o nome e como ela se chama, e ela aparece aberta na lista. Ligar existente… junta uma que já existe.",
+			[named(page, ["Pintar reivindicação"]), box(page, "Território")], "", Callable()),
+	] if String(sheet._sheet.get("kind", "")) == "pais" else [])
+
+
+static func _divisions(m) -> Array:
+	var page := _sheet_root(m, "Subdivisões")
+	var sheet = m.domains.sheet
+	return [
+		step("A tabela", "Todas as subdivisões daqui, com tipo, área e população. Clique no título de uma coluna para ordenar. No fim da linha: ver no mapa, pintar e excluir.",
+			[these([sheet.division_table])], "ordene pela área.", Callable()),
+		step("Buscar e filtrar", "A busca acha pelo nome, ou pelo nome de quem está em cima. O menu ao lado deixa um tipo só. Embaixo, os totais do que está na lista.",
+			[func() -> Array: return [sheet.division_search, sheet.division_kind]], "escreva parte de um nome e depois apague.", Callable()),
+		step("Editar uma", "Clicar numa linha abre o editor embaixo da tabela: nome, como se chama, população, cor, pincéis e ficha completa. No mapa de subdivisões, clicar numa delas faz o mesmo.",
+			[these([sheet.division_table])], "clique numa linha.", func(): return sheet.open_division),
+		step("Nova divisão", "＋ Pintar divisão abre o pincel; depois o cartão pergunta o nome e como ela se chama. Ligar existente… junta uma que já existe.",
 			[named(page, ["＋ Pintar divisão", "Ligar existente"])], "abra Ligar existente… e veja a busca.", Callable()),
-	] if String(sheet._sheet.get("kind", "")) in ["pais", "provincia"] else []) + [
+	]
+
+
+static func _places(m) -> Array:
+	var page := _sheet_root(m, "Lugares")
+	return [
 		step("Lugares", "Os lugares ligados ao cadastro, como a capital. Clicar no nome leva o mapa até lá; o ✕ desliga o lugar. O ✎ edita o lugar: nome, tipo e raio, Mover no globo (o próximo clique leva o ponto e a área), Duplicar e Excluir lugar. Tudo desfaz com Ctrl+Z.", [box(page, "Lugares")],
 			"clique no nome de um lugar.", func(): return [snappedf(m.globe.camera.yaw, 0.05), snappedf(m.globe.camera.pitch, 0.05)]),
 		step("＋ Existente", "Liga um lugar que já existe no mundo, dizendo o papel dele (capital, sede, origem…).", [named(page, ["＋ Existente"])],
 			"abra e feche o formulário.", Callable()),
 		step("＋ No ponto fixado", "Cria um lugar onde você clicou no globo: nome, raio (0 é um ponto), tipo e papel.", [named(page, ["＋ No ponto fixado"])],
 			"clique no globo para fixar um ponto e abra o formulário.", func(): return m.domains.fixed_dir),
+	]
+
+
+static func _cities(m) -> Array:
+	var panel = m._dock["cities"]
+	return [
+		step("A tabela", "Todas as cidades do mundo; ★ é uma capital. Clique no título de uma coluna para ordenar. No fim da linha: ver no mapa, editar e excluir.",
+			[these([panel.table])], "ordene pelo nome.", Callable()),
+		step("Filtros", "Procure pelo nome, ou deixe só um país ou uma cultura. Pela ficha de um país, a tabela já abre filtrada nele.",
+			[these([panel.query, panel.filter_country, panel.filter_culture])], "escolha um país.", func(): return panel.filter_country.selected),
+		step("Totais", "Quantas cidades estão na lista, a população somada, a média e os trabalhadores.", [these([panel.totals])]),
+		step("Nova cidade", "Abre a Economia e espera o clique no globo que diz onde a cidade fica.", [these([panel.new_button])]),
 	]
 
 
@@ -330,8 +380,8 @@ static func _brush(m) -> Array:
 		step("Tamanho e costa", "O controle muda o raio do pincel. Só em terra faz a costa do território seguir a costa do mapa. Não invadir (ligado) para o pincel na fronteira dos outros; desligue para tomar território deles.", [these([bar._brush_controls]), these([bar])],
 			"mude o raio.", func(): return m.territories.territory_radius),
 		step("Ações", "Unir com outro, importar um PNG, crescer este país pela terra sem dono, crescer todos e assentar as fronteiras no relevo.", [these([bar._actions]), these([bar])],
-			"passe o mouse em cada ícone para ler o que faz.", Callable(), {"tip": "Valem para cadastros que já existem; num cadastro novo, crie antes."}),
-		step("Concluir", "O ✓ (ou Esc) sai da pintura. Num cadastro novo, vem o cartão para dar o nome.", [these([bar.done_button])],
+			"passe o mouse em cada botão para ler o que faz.", Callable(), {"tip": "Valem para cadastros que já existem; num cadastro novo, crie antes."}),
+		step("Concluir", "Concluir (ou Esc) sai da pintura. Num cadastro novo, vem o cartão para dar o nome.", [these([bar.done_button])],
 			"conclua quando quiser.", func(): return m.territories.painting_territory),
 	]
 
@@ -419,6 +469,18 @@ static func _settlements(m) -> Array:
 	]
 
 
+static func _chronicle(m) -> Array:
+	var panel = m._dock["chronicle"]
+	return [
+		step("A crônica", "O que aconteceu no mundo. Quem escreve é você: nada aqui é calculado. Clicar no título de uma coluna ordena por ela; clicar numa linha mostra o texto e os botões de ir à data e ver no mapa. O lápis edita e a lixeira apaga.",
+			[these([panel.table])]),
+		step("Escrever", "Título, tipo, países, começo e fim, texto e, se quiser, o lugar no globo. Depois de mudar uma relação entre países, a ficha oferece uma linha pronta para cá.",
+			[these([panel.new_button])], "abra ＋ Novo acontecimento e depois cancele.", func(): return panel.form_box.visible),
+		step("Filtros", "Por texto, país, tipo e anos. Um acontecimento comprido aparece em todos os anos que tocou.",
+			[these([panel.filter_country, panel.query, panel.filter_kind, panel.filter_from, panel.filter_to])], "escreva um ano e depois apague.", func(): return panel.filter_from.text),
+	]
+
+
 static func _calendar_window(m) -> Array:
 	var panel = m._dock["calendar"]
 	return [
@@ -441,6 +503,8 @@ static func _types(m) -> Array:
 			"troque o tipo do campo.", func(): return panel._field_type.selected),
 		step("Para quais tipos", "Marque os tipos que terão o campo e aperte Adicionar campo.", [these([panel._kind_checks])]),
 		step("Novo tipo de vínculo", "Como o vínculo se lê na origem e no destino (Protege / Protegida por) e entre quais tipos vale.", [these([panel._rel_out.get_parent(), panel._rel_src.get_parent()])]),
+		step("Relações entre países", "Os nomes e as cores que aparecem na ficha dos países e no mapa de relações. Mude e aperte Gravar; a última linha cria uma nova. Com o segundo nome (Vassalo de / Suserano de) a relação tem um lado e outro. Só se apaga a que nenhum país usa.",
+			[these([panel.diplomacy_rows, panel.diplomacy_new[0].get_parent()])]),
 		step("Nova camada do mapa", "Uma camada para os marcadores por lugar: nome, cor e quais tipos ela mostra.", [these([panel._layer_name.get_parent(), panel._layer_checks])]),
 	]
 

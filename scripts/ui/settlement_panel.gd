@@ -30,8 +30,7 @@ signal share_set(pct: float)                         # a parte da população qu
 signal move_requested
 signal focus_requested
 signal cancel_requested
-signal closed
-signal tutorial_requested  # o botão "?" do cabeçalho
+signal tutorial_requested  # o botão "?" da barra da janela
 signal profiles_requested                            # o catálogo de perfis
 signal profile_created(name: String)
 signal profile_renamed(id: int, name: String)
@@ -42,9 +41,6 @@ signal apply_confirmed(profile_id: int, settlements: Array)  # as cidades marcad
 signal settlement_profile_set(profile_id: int, weight: float)  # no povoado aberto (0 = tira)
 
 const WIDTH := 340
-const OK_COLOR := Color("#a6dd7a")
-const WARN := Color("#f2c46d")
-const STOP := Color("#f08a80")
 const MENU_FOCUS := 0
 const MENU_MOVE := 1
 const LIST_LIMIT := 80   # a lista mostra até aqui; a busca acha o resto
@@ -143,9 +139,9 @@ func _init() -> void:
 	var icon := TextureRect.new()
 	icon.texture = UiIcons.get_icon("economy", 20)
 	icon.stretch_mode = TextureRect.STRETCH_KEEP_CENTERED
-	icon.modulate = UiKit.ICON_COLOR["economy"]
+	icon.modulate = UiKit.tone(UiKit.ICON_COLOR["economy"])
 	head.add_child(icon)
-	title = _heading(head, "ECONOMIA")
+	title = _heading(head, "")
 	title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	title.clip_text = true
 	menu_button = MenuButton.new()
@@ -157,10 +153,8 @@ func _init() -> void:
 	menu_button.get_popup().add_item("Mover para outro ponto", MENU_MOVE)
 	menu_button.get_popup().id_pressed.connect(_on_menu)
 	head.add_child(menu_button)
-	_button(head, "?", func() -> void: tutorial_requested.emit()).tooltip_text = "Ver como funciona a economia"
-	_button(head, "✕", func() -> void: closed.emit())
 	message = _note(box, "")
-	message.modulate = Color(1.0, 0.85, 0.4)
+	message.add_theme_color_override("font_color", UiKit.WARN_INK)
 	message.hide()
 	_build_list(box)
 	_build_new(box)
@@ -195,7 +189,7 @@ func _build_list(box: VBoxContainer) -> void:
 		if not _sync:
 			world_share_set.emit(v))
 	new_button = _button(list_box, "＋ Nova cidade", func() -> void: new_requested.emit())
-	new_button.add_theme_stylebox_override("normal", UiKit.active_style())
+	UiKit.primary(new_button)
 	new_button.custom_minimum_size.y = 40
 	_section(list_box, "Cidades · último mês")
 	list_search = _edit(list_box, "Buscar cidade")
@@ -269,7 +263,7 @@ func _show_rows() -> void:
 		var house := TextureRect.new()
 		house.texture = UiIcons.get_icon("house", 16)
 		house.stretch_mode = TextureRect.STRETCH_KEEP_CENTERED
-		house.modulate = UiKit.FOCUS
+		house.modulate = UiKit.ACCENT
 		top.add_child(house)
 		var name_label := Label.new()
 		name_label.text = s.name
@@ -278,15 +272,15 @@ func _show_rows() -> void:
 		top.add_child(name_label)
 		var people := Label.new()
 		people.text = "%d de %d pessoas" % [s.assigned, s.workers]
-		people.add_theme_font_size_override("font_size", 12)
+		people.add_theme_font_size_override("font_size", 14)
 		people.modulate.a = 0.7
 		top.add_child(people)
 		body.add_child(_bar(int(s.assigned), int(s.workers)))
 		var line := Label.new()
 		line.text = String(s.get("summary", ""))
 		line.clip_text = true
-		line.add_theme_font_size_override("font_size", 12)
-		line.add_theme_color_override("font_color", {"ok": OK_COLOR, "warn": WARN, "stop": STOP}.get(s.get("status", ""), Color(1, 1, 1, 0.6)))
+		line.add_theme_font_size_override("font_size", 14)
+		line.add_theme_color_override("font_color", {"ok": UiKit.OK_INK, "warn": UiKit.WARN_INK, "stop": UiKit.STOP_INK}.get(s.get("status", ""), UiKit.MUTED))
 		body.add_child(line)
 		for node in [body, top, house, name_label, people, line] + body.get_children():
 			node.mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -310,10 +304,10 @@ func _bar(value: int, total: int) -> ProgressBar:
 	bar.value = clampi(value, 0, maxi(total, 1))
 	bar.custom_minimum_size.y = 6
 	var fill := StyleBoxFlat.new()
-	fill.bg_color = UiKit.BRASS
+	fill.bg_color = UiKit.WINDOW_BAR
 	fill.set_corner_radius_all(3)
 	var back := StyleBoxFlat.new()
-	back.bg_color = UiKit.BAR
+	back.bg_color = Color(UiKit.INK, 0.15)
 	back.set_corner_radius_all(3)
 	bar.add_theme_stylebox_override("fill", fill)
 	bar.add_theme_stylebox_override("background", back)
@@ -334,7 +328,7 @@ func _build_new(box: VBoxContainer) -> void:
 	confirm_button = _button(new_box, "Criar cidade aqui", func() -> void: create_confirmed.emit(new_name.text, int(new_workers.value)))
 	confirm_button.hide()
 	for b in [place_button, confirm_button]:
-		b.add_theme_stylebox_override("normal", UiKit.active_style())
+		UiKit.primary(b)
 		b.custom_minimum_size.y = 40
 
 
@@ -369,7 +363,7 @@ func _build_place(box: VBoxContainer) -> void:
 	manage_profiles = _button(place_box, "Criar ou editar atividades…", func() -> void: profiles_requested.emit())
 	manage_profiles.tooltip_text = "Abre as atividades econômicas; ‹ volta para esta cidade"
 	place_outside = _note(place_box, "")
-	place_outside.add_theme_color_override("font_color", WARN)
+	place_outside.add_theme_color_override("font_color", UiKit.WARN_INK)
 
 	_section(place_box, "Produção")
 	empty_activities = _note(place_box, "Nada ainda. Aplique uma atividade econômica acima.")
@@ -381,7 +375,7 @@ func _build_place(box: VBoxContainer) -> void:
 
 	_section(place_box, "Estoque")
 	stock_title = _label(place_box, "")
-	stock_title.add_theme_font_size_override("font_size", 12)
+	stock_title.add_theme_font_size_override("font_size", 14)
 	stock_title.modulate.a = 0.7
 	empty_stock = _note(place_box, "O estoque está vazio.")
 	stock = _column(place_box)
@@ -398,7 +392,7 @@ func _build_place(box: VBoxContainer) -> void:
 	_button(moves, "Pôr no estoque", func() -> void: _stock(1.0))
 	_button(moves, "Tirar do estoque", func() -> void: _stock(-1.0))
 
-	var edit := _fold(place_box, "Detalhes: nome, trabalhadores e distância de busca")
+	var edit := _fold(place_box, "Nome, trabalhadores e distância")
 	_label(edit, "Nome")
 	edit_name = _edit(edit, "Nome da cidade")
 	edit_world = CheckBox.new()
@@ -408,7 +402,7 @@ func _build_place(box: VBoxContainer) -> void:
 	edit_pct = _spin(share, 0, 100, 1, "Parte da população que trabalha, em %")
 	edit_pct.suffix = "%"
 	var of := _label(share, "")
-	of.add_theme_font_size_override("font_size", 13)
+	of.add_theme_font_size_override("font_size", 14)
 	edit_pct.set_meta("of", of)
 	edit_workers = _spin(share, 0, 100000000, 1, "Trabalhadores")
 	_label(share, "pessoas")
@@ -459,7 +453,7 @@ func show_place(s: Dictionary, acts: Array, items: Array, date := "") -> void:
 	var fresh := _place.is_empty() or int(_place.id) != int(s.id)
 	_place = s
 	_acts = acts
-	title.text = String(s.name).to_upper()
+	title.text = String(s.name)
 	stock_title.text = "em " + date if date != "" else ""
 	var free: int = int(s.workers) - int(s.assigned)
 	workers_line.text = "%d pessoas · %d trabalhando · %d sem ocupação" % [s.workers, s.assigned, maxi(free, 0)]
@@ -578,15 +572,15 @@ func _activity_card(a: Dictionary) -> void:
 		remove.tooltip_text = "Parar de produzir à mão"
 	else:
 		var tag := _label(top, a.profile)
-		tag.add_theme_font_size_override("font_size", 12)
-		tag.add_theme_color_override("font_color", UiKit.FOCUS)
+		tag.add_theme_font_size_override("font_size", 14)
+		tag.add_theme_color_override("font_color", UiKit.ACCENT)
 		tag.tooltip_text = "Vem da atividade %s: a gente se reparte sozinha todo mês" % a.profile
 		var count := _label(top, str(a.workers))
 		count.custom_minimum_size.x = 44
 		count.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
 	var rate := Label.new()
 	rate.text = "%scada pessoa: %s por mês" % ["à mão · " if by_hand else "", _amount(float(a.per_person), String(a.unit))]
-	rate.add_theme_font_size_override("font_size", 12)
+	rate.add_theme_font_size_override("font_size", 14)
 	rate.modulate.a = 0.65
 	body.add_child(rate)
 	var last := Label.new()
@@ -594,7 +588,7 @@ func _activity_card(a: Dictionary) -> void:
 	last.text = ("%s: %s" % [a.good, note]) if note != "" else "%s: ainda não houve mês processado" % a.good
 	last.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	last.custom_minimum_size.x = WIDTH - 60
-	last.add_theme_font_size_override("font_size", 12)
+	last.add_theme_font_size_override("font_size", 14)
 	last.add_theme_color_override("font_color", _note_color(note))
 	body.add_child(last)
 
@@ -606,12 +600,12 @@ static func _amount(qty: float, unit: String) -> String:
 ## A cor do resultado do mês: parou = vermelho, limitado = amarelo, produziu = verde.
 static func _note_color(note: String) -> Color:
 	if note.begins_with("parou"):
-		return STOP
+		return UiKit.STOP_INK
 	if note.contains("limitado") or note.contains("(só ") or note.begins_with("só "):
-		return WARN
+		return UiKit.WARN_INK
 	if note.begins_with("+"):
-		return OK_COLOR
-	return Color(1, 1, 1, 0.6)
+		return UiKit.OK_INK
+	return UiKit.MUTED
 
 
 ## Os cartões de atividade, na ordem.
@@ -625,7 +619,7 @@ func _build_picker(box: VBoxContainer) -> void:
 	picker_box = _column(box)
 	picker_box.add_theme_constant_override("separation", 8)
 	picker_line = _label(picker_box, "")
-	picker_line.add_theme_font_size_override("font_size", 13)
+	picker_line.add_theme_font_size_override("font_size", 14)
 	picker_line.modulate.a = 0.7
 	picker_search = _edit(picker_box, "Buscar produto")
 	picker_search.right_icon = UiIcons.get_icon("search", 16)
@@ -672,16 +666,15 @@ func _show_picker() -> void:
 		detail.text = "cada pessoa: %s por mês" % _amount(float(g.per_person), String(g.unit)) if why == "" else why
 		detail.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 		detail.custom_minimum_size.x = WIDTH - 110
-		detail.add_theme_font_size_override("font_size", 12)
+		detail.add_theme_font_size_override("font_size", 14)
 		if why == "":
 			detail.modulate.a = 0.65
 		else:
-			detail.add_theme_color_override("font_color", WARN)
+			detail.add_theme_color_override("font_color", UiKit.WARN_INK)
 			name_label.modulate.a = 0.75
 		texts.add_child(detail)
 		if why == "":
 			var add := _button(line, "＋", func() -> void: activity_added.emit(int(g.id), free))
-			add.add_theme_stylebox_override("normal", UiKit.active_style())
 			add.custom_minimum_size = Vector2(36, 36)
 			add.tooltip_text = "Pôr %d pessoas em %s (mude depois com − e +)" % [free, g.name]
 	if picker_ready.get_child_count() == 0:
@@ -729,7 +722,7 @@ func _build_demography(box: VBoxContainer) -> void:
 		+ "aglomeração perto do teto (a terra em volta e o bioma) e fome, se faltar comida na cidade. Um número que você der na ficha "
 		+ "prevalece sobre o do modelo.").modulate = Color(1, 1, 1, 0.7)
 	demography_stale = _note(demography_box, "")
-	demography_stale.modulate = WARN
+	demography_stale.add_theme_color_override("font_color", UiKit.WARN_INK)
 	demography_recompute = _button(demography_box, "Recalcular desde então", func() -> void: demography_recompute_requested.emit(_demography_from))
 	demography_recompute.tooltip_text = "Apaga o que o modelo calculou desse mês em diante e refaz até o presente, com a mesma semente"
 	_section(demography_box, "Cidades · último mês")
@@ -841,7 +834,7 @@ func _build_profiles(box: VBoxContainer) -> void:
 		"Entra nos Recursos como Manufatura, sem lugar no mapa, e já nesta atividade"
 	_note(profile_editor, "Proporção 2 = o dobro de gente que proporção 1, entre os produtos que dá para produzir na cidade. Quanto cada pessoa produz se define no painel Recursos, em Editar.").modulate = Color(1, 1, 1, 0.65)
 	var apply := _button(profile_editor, "Aplicar a cidades…", func() -> void: apply_requested.emit(profile_id))
-	apply.add_theme_stylebox_override("normal", UiKit.active_style())
+	UiKit.primary(apply)
 	apply.custom_minimum_size.y = 40
 	_button(profile_editor, "Excluir atividade", func() -> void: profile_deleted.emit(profile_id)).tooltip_text = \
 		"Sai do catálogo e de todas as cidades; o que ele pôs para fazer sai junto"
@@ -931,7 +924,7 @@ func _build_apply(box: VBoxContainer) -> void:
 			show_message("Marque ao menos uma cidade.")
 			return
 		apply_confirmed.emit(profile_id, settlements))
-	apply_button.add_theme_stylebox_override("normal", UiKit.active_style())
+	UiKit.primary(apply_button)
 	apply_button.custom_minimum_size.y = 40
 
 
@@ -976,7 +969,7 @@ func _show_apply() -> void:
 		check.set_meta("settlement_id", int(c.settlement_id))
 		check.set_meta("place_id", int(c.place_id))
 		if possible.is_empty():
-			check.add_theme_color_override("font_color", WARN)
+			check.add_theme_color_override("font_color", UiKit.WARN_INK)
 		check.toggled.connect(func(_on: bool) -> void: _count_apply())
 		apply_rows.add_child(check)
 		count += 1
@@ -1007,27 +1000,26 @@ func show_screen(screen: String) -> void:
 	demography_box.visible = screen == "demografia"
 	profiles_box.visible = screen == "perfis"
 	apply_box.visible = screen == "aplicar"
-	back_button.visible = screen != "lista"
+	title.get_parent().visible = screen != "lista"  # na lista, o nome já está na barra da janela
 	menu_button.visible = screen == "povoado"
 	match screen:
 		"lista":
-			title.text = "ECONOMIA"
 			_place = {}
 		"novo":
-			title.text = "NOVA CIDADE"
+			title.text = "Nova cidade"
 			new_name.text = ""
 			show_picked(false)
 		"atividade":
-			title.text = "PRODUÇÃO MANUAL"
+			title.text = "Produção manual"
 			picker_search.text = ""
 		"totais":
-			title.text = "ESTOQUES POR PAÍS"
+			title.text = "Estoques por país"
 		"demografia":
-			title.text = "CRESCIMENTO DA POPULAÇÃO"
+			title.text = "Crescimento da população"
 		"perfis":
-			title.text = "ATIVIDADES"
+			title.text = "Atividades"
 		"aplicar":
-			title.text = "APLICAR %s" % String(_profile(profile_id).get("name", "")).to_upper()
+			title.text = "Aplicar %s" % String(_profile(profile_id).get("name", ""))
 
 
 func current_screen() -> String:
@@ -1105,8 +1097,8 @@ func _unhandled_key_input(e: InputEvent) -> void:
 
 
 func _section(parent: Control, text: String) -> Label:
-	var l := _heading(parent, text.to_upper())
-	l.add_theme_font_size_override("font_size", 13)
+	var l := _heading(parent, text)
+	l.add_theme_font_size_override("font_size", 14)
 	return l
 
 
@@ -1159,7 +1151,7 @@ func _note(parent: Control, text: String) -> Label:
 	l.text = text
 	l.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	l.custom_minimum_size = Vector2(WIDTH - 40, 0)
-	l.add_theme_font_size_override("font_size", 13)
+	l.add_theme_font_size_override("font_size", 14)
 	parent.add_child(l)
 	return l
 

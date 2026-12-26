@@ -30,6 +30,14 @@ const LayerPanel = preload("res://scripts/ui/layer_panel.gd")
 const LegendPanel = preload("res://scripts/ui/legend_panel.gd")
 const ModeRail = preload("res://scripts/ui/mode_rail.gd")
 const RecLegend = preload("res://scripts/ui/rec_legend.gd")
+const DiplomacyLegend = preload("res://scripts/ui/diplomacy_legend.gd")
+const DiplomacyController = preload("res://scripts/app/diplomacy_controller.gd")
+const ChroniclePanel = preload("res://scripts/ui/chronicle_panel.gd")
+const CountriesPanel = preload("res://scripts/ui/countries_panel.gd")
+const CountriesController = preload("res://scripts/app/countries_controller.gd")
+const CitiesPanel = preload("res://scripts/ui/cities_panel.gd")
+const CitiesController = preload("res://scripts/app/cities_controller.gd")
+const ChronicleController = preload("res://scripts/app/chronicle_controller.gd")
 const SearchPanel = preload("res://scripts/ui/search_panel.gd")
 const SheetPanel = preload("res://scripts/ui/sheet_panel.gd")
 const StatusBar = preload("res://scripts/ui/status_bar.gd")
@@ -83,6 +91,7 @@ var globe: GlobeView
 var layer_panel: LayerPanel
 var mode_rail: ModeRail
 var rec_legend: RecLegend      # a legenda do modo de mapa Rec, acima dos modos
+var diplomacy_legend: DiplomacyLegend  # a do mapa por relação, no mesmo lugar (os dois modos não ficam ligados juntos)
 var status_bar: StatusBar
 var _dock := {}  # os painéis que o _layout() posiciona: search, sheet, presence
 var _help: AcceptDialog
@@ -94,12 +103,16 @@ var resources := ResourceController.new()
 var generator := GeneratorController.new()
 var production := ProductionController.new()
 var demography := DemographyController.new()
+var diplomacy := DiplomacyController.new()  # as relações entre países: o cartão da ficha e o mapa por relação
+var chronicle := ChronicleController.new()  # a lista dos acontecimentos do mundo
+var countries := CountriesController.new()  # a tabela dos países
+var cities := CitiesController.new()  # a tabela das cidades
 var rules := RulesController.new()
 var types := TypesController.new()
 var world_files := WorldFiles.new()
 var tool_panel: ToolPanel
-var top_hud: TopHud              # emblema, números e categorias do selecionado
-var windows := HudController.new()  # o que o alto mostra e a janela única da esquerda
+var top_hud: TopHud              # o botão Menu e a fileira das janelas
+var windows := HudController.new()  # as janelas soltas
 var options_path := "user://evron_options.cfg"  # "" = não grava nem lê as opções (os testes o esvaziam antes de pôr a cena na árvore)
 var settings := UserSettings.new()
 var options_panel: OptionsPanel
@@ -146,7 +159,7 @@ func _ready() -> void:
 	get_tree().node_added.connect(func(n: Node) -> void:
 		if n is BaseButton or n is Range:
 			_name_on_hover.call_deferred(n))
-	hud.theme = UiKit.map_theme()
+	hud.theme = UiKit.shared_theme()
 	_perf = PerfMonitor.new(commands)
 	add_child(_perf)
 	if not EvronMaps.available():
@@ -169,37 +182,43 @@ func _ready() -> void:
 	move_child(globe, 0)  # por baixo dos painéis
 	layer_panel = LayerPanel.new()
 	mode_rail = ModeRail.new()
-	hud.add_child(mode_rail)
 	rec_legend = RecLegend.new()
 	hud.add_child(rec_legend)
+	diplomacy_legend = DiplomacyLegend.new()
+	hud.add_child(diplomacy_legend)
+	diplomacy_legend.minimum_size_changed.connect(func() -> void: _layout.call_deferred())  # outro país, outras linhas: a altura muda
 	status_bar = StatusBar.new()
 	hud.add_child(status_bar)
 	legend = LegendPanel.new()
 	tool_panel = ToolPanel.new(brush.radius_km, brush.strength, brush.roughness)
 	time_bar = TimeBar.new()
 	top_hud = TopHud.new()
-	for panel in [layer_panel, legend, tool_panel, tool_panel.edit_bar, top_hud, tool_panel.world_block, windows.alerts]:
+	for panel in [layer_panel, legend, tool_panel, tool_panel.edit_bar, top_hud, tool_panel.world_block]:
 		hud.add_child(panel)
 	tool_panel.time_slot.add_child(time_bar)
 	status_bar.add_leading(tool_panel.status_items)
+	top_hud.menu.add_child(tool_panel.menu_items)
 	var search := SearchPanel.new()
 	var sheet := SheetPanel.new()
-	hud.add_child(search)
-	hud.add_child(sheet)
+	windows.layer.set_anchors_preset(Control.PRESET_FULL_RECT)
+	windows.layer.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	hud.add_child(windows.layer)
+	windows.layout_changed.connect(_layout)
+	windows.add("search", search, "Lista geral", Vector2(420, 640), search.set_visible)
+	windows.add("sheet", sheet, "Ficha", Vector2(SheetPanel.WIDTH, 400), _close_sheet)  # quem a abre é o cadastro escolhido
+	for page in SheetPanel.PAGES:  # o que é grande na ficha: uma janela por assunto
+		windows.add("sheet_" + page, sheet.page_windows[page], SheetPanel.PAGES[page][0], SheetPanel.PAGES[page][1], sheet.set_page_open.bind(page))
+	windows.add("maps", mode_rail, "Mapas", Vector2(540, 250), mode_rail.set_visible)
 	_dock = {"search": search, "sheet": sheet}
-	tool_panel.search_requested.connect(search.focus_query)
-	tool_panel.registry_requested.connect(func() -> void: windows.toggle_registry())
+	tool_panel.search_requested.connect(_focus_search)
 	tool_panel.help_requested.connect(func() -> void: options_panel.open("ajuda"))
 	tool_panel.config_requested.connect(_open_config)
-	search.summary_changed.connect(tool_panel.show_counts)
 	hud.resized.connect(_layout)
-	search.visibility_changed.connect(_layout)
-	sheet.visibility_changed.connect(_layout)
 	legend.resized.connect(_layout)
 	layer_panel.resized.connect(_layout)
-	for piece in [top_hud, tool_panel, tool_panel.world_block, mode_rail]:
+	for piece in [top_hud, tool_panel, tool_panel.world_block]:
 		piece.resized.connect(_layout)
-	top_hud.minimum_size_changed.connect(func() -> void: _layout.call_deferred())  # minimizar ou expandir muda a altura: a janela acompanha
+	top_hud.minimum_size_changed.connect(func() -> void: _layout.call_deferred())  # abrir o menu pode empurrar o tempo para baixo
 	search.visible = false  # o mapa abre livre: os Registros são abertos pelo botão do alto (tecla O)
 	_layout.call_deferred()
 	var calendar_panel := CalendarPanel.new()
@@ -215,51 +234,51 @@ func _ready() -> void:
 	terrain.RiversDirty = false
 	var presence_panel := PresencePanel.new()
 	_presence = presence_panel
-	hud.add_child(presence_panel)
-	_dock["presence"] = presence_panel
-	presence_panel.hide()  # abre pelo botão Sobreposições da coluna de modos
-	mode_rail.overlays_toggled.connect(func(open: bool) -> void:
-		presence_panel.visible = open
-		_layout())
-	presence_panel.resized.connect(_layout)
-	hud.move_child(presence_panel, 0)  # por baixo da ficha e da janela de calendários
+	presence_panel.hide()  # abre pelo botão Sobreposições da janela Mapas
+	windows.add("overlays", presence_panel, "Sobreposições", Vector2(340, 520), func(open: bool) -> void: mode_rail._overlays.button_pressed = open)
+	mode_rail.overlays_toggled.connect(presence_panel.set_visible)
 	domains.bind_map(globe.places, presence_panel, globe.focus)
 	layer_panel.political_visibility_changed.connect(presence_panel.set_political_visible)
 	presence_panel.political_visibility_changed.connect(_show_political)
-	presence_panel.legend_visibility_changed.connect(func(on: bool) -> void:
-		legend.set_enabled(on)
-		_layout())
+	var show_legend := func() -> void:  # a legenda acompanha a janela Mapas
+		legend.set_enabled(mode_rail.visible and presence_panel.legend_check.button_pressed)
+		_layout()
+	presence_panel.legend_visibility_changed.connect(func(_on: bool) -> void: show_legend.call())
+	mode_rail.visibility_changed.connect(show_legend)
+	show_legend.call()
 	presence_panel.rivers_highlight_changed.connect(func(on: bool) -> void:
 		if not material.set_river_highlight(on):
 			presence_panel.rivers_check.set_pressed_no_signal(false))
 	_show_political("politica" in presence_panel.layers())
 	var resource_panel := ResourcePanel.new()
-	hud.add_child(resource_panel)
+	windows.add("resources", resource_panel, "Recursos", Vector2(420, 640), resources.set_open)
 	_dock["resources"] = resource_panel
-	resource_panel.visibility_changed.connect(func() -> void:
-		tool_panel.resources_toggle.set_pressed_no_signal(resource_panel.visible)
-		_layout())
-	resources.navigate = func() -> void: set_tool(ToolPanel.NAVIGATE)
+	resource_panel.visibility_changed.connect(func() -> void: tool_panel.resources_toggle.set_pressed_no_signal(resource_panel.visible))
+	resources.navigate = _take_globe
 	resources.focus_map = globe.focus
-	tool_panel.resources_toggled.connect(func(open: bool) -> void:
-		if open:
-			production.set_open(false)  # um painel lateral por vez
-		resources.set_open(open))
+	tool_panel.resources_toggled.connect(resources.set_open)
 	var settlement_panel := SettlementPanel.new()
-	hud.add_child(settlement_panel)
+	windows.add("settlements", settlement_panel, "Economia", Vector2(420, 640), production.set_open)
 	_dock["settlements"] = settlement_panel
-	settlement_panel.visibility_changed.connect(func() -> void:
-		tool_panel.settlements_toggle.set_pressed_no_signal(settlement_panel.visible)
-		_layout())
-	production.navigate = func() -> void: set_tool(ToolPanel.NAVIGATE)
+	settlement_panel.visibility_changed.connect(func() -> void: tool_panel.settlements_toggle.set_pressed_no_signal(settlement_panel.visible))
+	production.navigate = _take_globe
 	production.focus_map = globe.focus
 	production.create_good = resources.create_good
 	resources.clock = clock
 	resources.terrain = terrain
-	tool_panel.settlements_toggled.connect(func(open: bool) -> void:
-		if open:
-			resources.set_open(false)
-		production.set_open(open))
+	tool_panel.settlements_toggled.connect(production.set_open)
+	var chronicle_panel := ChroniclePanel.new()
+	windows.add("chronicle", chronicle_panel, "Crônica", Vector2(620, 640), chronicle.set_open)
+	_dock["chronicle"] = chronicle_panel
+	chronicle.navigate = _take_globe
+	chronicle.focus_map = globe.focus
+	var countries_panel := CountriesPanel.new()
+	windows.add("countries", countries_panel, "Países", Vector2(640, 440), countries.set_open)
+	_dock["countries"] = countries_panel
+	var cities_panel := CitiesPanel.new()
+	windows.add("cities", cities_panel, "Cidades", Vector2(720, 480), cities.set_open)
+	_dock["cities"] = cities_panel
+	cities_panel.new_requested.connect(_create.bind("cidade"))
 	var territory_panel := TerritoryPanel.new()
 	hud.add_child(territory_panel)
 	_dock["territory"] = territory_panel
@@ -321,18 +340,38 @@ func _ready() -> void:
 	resources.setup(domains, resource_panel, globe.resources, commands, territories)  # depois do editor: usa as camadas dele
 	resources.rec_changed.connect(func(on: bool) -> void:
 		rec_legend.visible = on
-		mode_rail.show_level("recursos" if on else territories.territory_level, territories.subdivisions_view and not on)
+		if on:
+			diplomacy.set_on(false)
+		_mark_mode()
 		_layout())
 	resources.rec_drawn.connect(func() -> void:
 		rec_legend.show_entries(resources.rec_entries, resources.rec_hidden)
 		_layout.call_deferred())
 	rec_legend.shown_changed.connect(resources.set_rec_visible)
+	diplomacy.view_changed.connect(func() -> void:
+		_mark_mode()
+		_layout())
+	diplomacy.setup(domains, territories, diplomacy_legend)
+	diplomacy.note_requested.connect(func(draft: Dictionary) -> void:
+		chronicle.open_draft(draft)
+		windows.reveal("chronicle"))
+	chronicle.setup(domains, chronicle_panel, clock)
 	production.setup(domains, settlement_panel, globe.settlements, terrain, territories, clock)  # registra-se no relógio
 	if domains.usable:
-		domains.sheet.city_economy_requested.connect(func(place_id: int) -> void: production.open_city(place_id))
+		var edit_city := func(place_id: int) -> void:
+			if production.open_city(place_id):
+				windows.reveal("settlements")
+		domains.sheet.city_economy_requested.connect(edit_city)
+		cities_panel.edit_requested.connect(edit_city)
+		sheet.window_requested.connect(func(target: String) -> void:
+			var on_cities := target == SheetPanel.SheetOverview.CITIES
+			(cities if on_cities else chronicle).open_for(domains.current())
+			windows.reveal("cities" if on_cities else "chronicle"))
 	production.month_processed.connect(func(_end: int) -> void: resources.refresh())  # a reserva mostrada mudou
 	demography.setup(domains, territories, clock)  # depois da produção: o mês come o que já estava no estoque
 	production.demography = demography
+	countries.setup(domains, countries_panel, territories, clock, demography)
+	cities.setup(domains, cities_panel, territories, clock, demography, production)
 	demography.month_processed.connect(func(_end: int) -> void:
 		domains.refresh_sheet()
 		production.refresh())
@@ -374,7 +413,8 @@ func _ready() -> void:
 		layer_panel.show_level(level)
 		if not level in TerritoryEditor.HIERARCHY:
 			territories.set_subdivisions_view(false)
-		mode_rail.show_level(level, territories.subdivisions_view))
+			diplomacy.set_on(false)
+		_mark_mode())
 	layer_panel.level_selected.connect(territories.show_level)
 	territories.boundary_tool.preview_changed.connect(func(img) -> void:
 		material.set_political(img if img != null else territories.political_image()))
@@ -391,11 +431,8 @@ func _ready() -> void:
 	rules.setup(domains, rules_panel)
 	world_files.setup(self)
 	if domains.usable:
-		windows.setup(top_hud, domains, search, resources, resource_panel, production, settlement_panel, territories)
-		windows.paint_new = _start_territory
-		windows.layout_changed.connect(_layout)
+		windows.setup(top_hud, domains, search, territories)
 		domains.refresh_search()
-		search.summary_changed.emit(search.summary())  # a contagem foi dada antes de o alto da tela estar ligado
 	if domains.usable and not _terrain_loaded:
 		world_files.notice.call_deferred("O relevo gravado neste mundo não pôde ser lido (veja o log). O mapa abriu com o relevo original e as "
 			+ "edições de relevo desta sessão não serão gravadas; a exportação e a importação do mundo continuam funcionando.")
@@ -440,17 +477,18 @@ func _ready() -> void:
 			territories.set_subdivisions_view(false)
 			territories.show_level("pais")
 			resources.set_rec(true)
-			mode_rail.show_level("recursos" if resources.rec else territories.territory_level)
+			_mark_mode()
 			return
 		for i in MapLayers.LAYERS.size():
 			if MapLayers.LAYERS[i]["kind"] == "political":
 				set_layer(i)
 				break
 		resources.set_rec(false)
-		var subs := level == "subdivisoes"  # o mapa político por subdivisões: os países, com o aberto repartido em províncias
-		territories.set_subdivisions_view(subs)
-		territories.show_level("pais" if subs else level)  # o mapa de área sozinho, sem as fronteiras políticas
-		mode_rail.show_level(territories.territory_level, subs))
+		# Dois modos são o mapa dos países pintado de outro jeito: por subdivisões (o aberto repartido em províncias) e por relação.
+		territories.set_subdivisions_view(level == "subdivisoes")
+		territories.show_level("pais" if level in ["subdivisoes", "relacoes"] else level)  # o mapa de área sozinho, sem as fronteiras políticas
+		diplomacy.set_on(level == "relacoes")
+		_mark_mode())
 	tool_panel.tool_selected.connect(set_tool)
 	ruler = Ruler.new(globe.ruler, globe.camera_altitude_km)
 	tool_panel.ruler_toggled.connect(func(on: bool) -> void:
@@ -469,6 +507,7 @@ func _ready() -> void:
 		set_tool(ToolPanel.NAVIGATE)
 		territories.start_data(level, category))
 	tool_panel.territory_requested.connect(_start_territory)
+	tool_panel.create_requested.connect(_create)
 	tool_panel.radius_changed.connect(func(km: float) -> void: brush.radius_km = km)
 	tool_panel.strength_changed.connect(func(v: float) -> void: brush.strength = v)
 	tool_panel.roughness_changed.connect(func(v: float) -> void: brush.roughness = v)
@@ -569,7 +608,7 @@ func _unhandled_input(e: InputEvent) -> void:
 					set_tool(0)
 					return
 				KEY_O:
-					windows.toggle_registry()
+					windows.toggle("search")
 					return
 				KEY_ESCAPE:
 					if domains.cancel_move():
@@ -577,9 +616,9 @@ func _unhandled_input(e: InputEvent) -> void:
 					if ruler.active:
 						tool_panel.ruler_toggle.button_pressed = false  # o sinal encerra a régua
 						return
-					if _can_dismiss():  # Esc fecha a janela; sem janela, tira a seleção (não consome: os painéis também ouvem Esc)
+					if _can_dismiss():  # Esc fecha a janela da frente; sem janela, tira a seleção (não consome: os painéis também ouvem Esc)
 						if windows.window_open():
-							windows.close_window()
+							windows.close_top()
 						elif domains.current() != 0:
 							domains.deselect()
 						else:
@@ -598,7 +637,7 @@ func _unhandled_input(e: InputEvent) -> void:
 					return
 	if e is InputEventKey and e.pressed and not e.echo and e.ctrl_pressed:
 		if e.keycode == KEY_F and domains.usable:  # busca global: abre o Índice na aba Busca
-			domains.search.focus_query()
+			_focus_search()
 			get_viewport().set_input_as_handled()
 			return
 		if e.keycode == KEY_Z and not e.shift_pressed:
@@ -642,10 +681,10 @@ func _unhandled_input(e: InputEvent) -> void:
 
 # --- Disposição do HUD -----------------------------------------------------------------------------------------
 
-## Põe os painéis no lugar: no alto à esquerda o selecionado e as categorias; no alto à direita o tempo, a busca e o menu Mundo, com os
-## avisos embaixo; à esquerda a janela única, entre o alto e a barra de estado; embaixo à direita os modos de mapa; embaixo ao centro a
-## barra de ferramentas (e, em cima dela, só a barra da ferramenta em uso). A legenda e o ponto fixado ficam ao lado da janela.
-const NARROW := 1500.0  # abaixo disto as categorias ficam só com o ícone
+## Põe os painéis no lugar: no alto à esquerda o Menu; no alto à direita o tempo; embaixo à direita a legenda do modo de mapa (recursos,
+## relações); embaixo ao centro a barra de ferramentas (e, em cima dela, só a barra da ferramenta
+## em uso). As janelas soltas abrem da esquerda para a direita (hud_controller.arrange); a legenda e o ponto fixado ficam ao lado delas.
+const NARROW := 1540.0  # abaixo disto o menu fica só com os nomes, sem os desenhos
 
 func _layout() -> void:
 	if _dock.is_empty() or tool_panel == null or top_hud == null:
@@ -654,27 +693,17 @@ func _layout() -> void:
 	var bottom := hud.size.y - StatusBar.HEIGHT
 	var compact := width < NARROW
 	top_hud.set_compact(compact)
+	tool_panel.set_compact(compact)
 	var block: Control = tool_panel.world_block
-	block.custom_minimum_size.x = 440.0 if compact else float(ToolPanel.BLOCK_WIDTH)
 	block.size = block.get_combined_minimum_size()
-	block.position = Vector2(width - block.size.x, 0)
-	top_hud.fit_stats(width - block.size.x - (150.0 if compact else 200.0))
 	top_hud.position = Vector2.ZERO
 	top_hud.size = top_hud.get_combined_minimum_size()
-	windows.alerts.position = Vector2(width - windows.alerts.size.x - 10.0, block.size.y + 8.0)
+	# Sem largura para os dois (tela estreita com a interface aumentada), o tempo desce para baixo do menu, em vez de cobri-lo.
+	block.position = Vector2(width - block.size.x, 0.0 if top_hud.size.x <= width - block.size.x else top_hud.size.y)
 	var top := top_hud.size.y + 4.0
 
-	var left := 0.0
-	for key in ["sheet", "search", "resources", "settlements"]:
-		var window: Control = _dock.get(key)
-		if window != null and window.visible:
-			window.position = Vector2(0, top)
-			window.size = Vector2(SheetPanel.WIDTH, bottom - top)
-			left = SheetPanel.WIDTH
-
-	mode_rail.size = mode_rail.get_combined_minimum_size()
-	mode_rail.position = Vector2(width - mode_rail.size.x, bottom - mode_rail.size.y)
-	var free_right := mode_rail.position.x
+	windows.arrange(Rect2(0, top, width, bottom - top), [block.get_rect()])
+	var left: float = windows.left_edge(bottom - legend.size.y - 12.0, bottom)
 
 	# Ferramentas embaixo ao centro; pintando território, a barra dele toma o lugar.
 	var painting: bool = _dock.get("territory") != null and _dock["territory"].visible
@@ -682,20 +711,17 @@ func _layout() -> void:
 	var lift := 0.0
 	var bars: Array = [tool_panel, _dock.get("territory"), tool_panel.edit_bar, _dock.get("region_card"), _dock.get("why_card")]
 	var highest_left := width
+	var highest_right := 0.0
 	var highest_top := bottom
 	for bar in bars:
 		if bar == null or not bar.visible:
 			continue
 		bar.size = bar.get_combined_minimum_size()
-		var x := clampf((left + free_right) / 2.0 - bar.size.x / 2.0, left + 8.0, maxf(left + 8.0, free_right - bar.size.x - 8.0))
-		# Uma barra mais larga que o espaço livre sobe acima dos modos de mapa, em vez de ficar por baixo deles; se nem ao lado
-		# da janela ela cabe, avança sobre a janela: nenhum botão sai da tela.
-		var floor_y := bottom - 8.0
-		if x + bar.size.x > free_right:
-			floor_y = minf(floor_y, mode_rail.position.y - 8.0)
-			x = clampf(x, minf(left + 8.0, maxf(8.0, width - bar.size.x - 8.0)), maxf(8.0, width - bar.size.x - 8.0))
-		bar.position = Vector2(x, floor_y - bar.size.y - lift)
+		var x := clampf((left + width) / 2.0 - bar.size.x / 2.0, left + 8.0, maxf(left + 8.0, width - bar.size.x - 8.0))
+		x = minf(x, maxf(8.0, width - bar.size.x - 8.0))  # se ao lado da janela ela não cabe, avança sobre a janela: nenhum botão sai da tela
+		bar.position = Vector2(x, bottom - 8.0 - bar.size.y - lift)
 		highest_left = minf(highest_left, x)
+		highest_right = maxf(highest_right, x + bar.size.x)
 		highest_top = minf(highest_top, bar.position.y)
 		lift += bar.size.y + 8.0
 
@@ -703,23 +729,29 @@ func _layout() -> void:
 	if highest_left < left + 12.0 + legend.size.x + 8.0:
 		legend_floor = minf(legend_floor, highest_top - 8.0)  # uma barra chega até a legenda: ela sobe
 	legend.position = Vector2(left + 12.0, legend_floor - legend.size.y)
-	var overlays: Control = _dock.get("presence")
-	var above_rail := mode_rail.position.y
-	if overlays != null and overlays.visible:
-		overlays.size = overlays.get_combined_minimum_size()
-		overlays.position = Vector2(width - overlays.size.x, maxf(top, mode_rail.position.y - overlays.size.y - 6.0))
-		above_rail = overlays.position.y
-	if rec_legend.visible:  # a legenda do Rec, acima dos modos (e das sobreposições, se abertas)
-		rec_legend.size = rec_legend.get_combined_minimum_size()
-		rec_legend.position = Vector2(width - rec_legend.size.x, maxf(top, above_rail - rec_legend.size.y - 6.0))
+	for mode_legend: Control in [rec_legend, diplomacy_legend]:  # a legenda do modo, embaixo à direita
+		if mode_legend.visible:
+			mode_legend.size = mode_legend.get_combined_minimum_size()
+			var floor_y := bottom
+			if highest_right > width - mode_legend.size.x:
+				floor_y = minf(floor_y, highest_top - 8.0)  # tela estreita: a barra chega até ela
+			mode_legend.position = Vector2(width - mode_legend.size.x, maxf(top, floor_y - mode_legend.size.y))
+	left = windows.left_edge(top, top + layer_panel.size.y + 60.0)
 	layer_panel.position = Vector2(left + 12.0, top + 8.0)  # o ponto fixado, em cima do globo
 	var area_bar: Control = _dock.get("area_bar")
 	if area_bar != null:
 		area_bar.position = Vector2(left + 12.0, top + 8.0 + (layer_panel.size.y + 8.0 if layer_panel.visible else 0.0))
 
 
+## Marca na janela Mapas o que o globo está mostrando agora.
+func _mark_mode() -> void:
+	mode_rail.show_level("recursos" if resources.rec else "relacoes" if territories.relations_view else territories.territory_level,
+		territories.subdivisions_view and not resources.rec)
+
+
 ## Uma pintura começou: o mapa mostra o tipo de coisa que se pinta (o político, no nível dele). Depois dá para trocar de camada à vontade.
 func _show_painted_kind(kind: String) -> void:
+	diplomacy.set_on(false)
 	if MapLayers.LAYERS[layer]["kind"] != "political":
 		for i in MapLayers.LAYERS.size():
 			if MapLayers.LAYERS[i]["kind"] == "political":
@@ -735,7 +767,7 @@ func _can_dismiss() -> bool:
 		return false
 	if tool != ToolPanel.NAVIGATE or territories.painting_territory or territories.drafting:
 		return false
-	for key in ["resources", "settlements"]:
+	for key in ["resources", "settlements", "chronicle"]:
 		var panel = _dock.get(key)
 		if panel != null and panel.visible and panel.waiting:
 			return false
@@ -756,9 +788,55 @@ func _open_config(which: String) -> void:
 			index.calendars_requested.emit()
 
 
+## Um painel vai esperar um clique no globo (ou acabou de abrir): larga a ferramenta em uso e o clique que outro painel esperava.
+func _take_globe() -> void:
+	resources.cancel_click()
+	production.cancel_click()
+	chronicle.cancel_click()
+	set_tool(ToolPanel.NAVIGATE)
+
+
+## O ✕ da ficha: o país deixa de estar selecionado, para as ferramentas não agirem em algo que não se vê. Pintando, só a janela some.
+func _close_sheet(_open: bool) -> void:
+	if territories.painting_territory or territories.drafting:
+		domains.sheet.dismiss()
+	else:
+		domains.deselect()
+
+
+## O menu Criar: leva ao formulário de cada coisa.
+func _create(what: String) -> void:
+	_take_globe()
+	match what:
+		"area":
+			_dock["region_card"].show_choice()
+		"cidade":
+			production.set_open(true)
+			_dock["settlements"].new_requested.emit()
+			windows.reveal("settlements")
+		"recurso":
+			resources.set_open(true)
+			_dock["resources"].new_toggle.button_pressed = true
+			windows.reveal("resources")
+		"acontecimento":
+			chronicle.set_open(true)
+			_dock["chronicle"].new_requested.emit()
+			windows.reveal("chronicle")
+		"outro":
+			_focus_search()
+
+
+## A busca global: abre a Lista geral, na frente das outras janelas, pronta para digitar.
+func _focus_search() -> void:
+	domains.search.show()
+	windows.reveal("search")
+	domains.search.focus_query()
+
+
 ## O modo Território: pinta o cadastro aberto na ficha (T ou o botão da barra de cima).
 func _start_territory() -> void:
 	resources.cancel_click()
+	chronicle.cancel_click()
 	if territories.drafting:
 		territories.start_draft()  # volta a pintar o rascunho, do tipo já escolhido
 	elif domains.current() == 0:
@@ -816,6 +894,12 @@ func _apply_option(key: String) -> void:
 	match key:
 		"window_mode":
 			_apply_window_mode()
+		"theme":
+			UiKit.set_night(settings.value(key) == "noturna", self)
+			resources.refresh()  # os ícones na cor de cada recurso
+			if not settings.value("tooltips"):  # o tema refeito traz os balões de volta
+				_tooltip_theme = {}
+				_apply_tooltips(false)
 		"ui_scale":
 			get_window().content_scale_factor = clampf(float(settings.value(key)), 0.75, 1.5)
 		"max_fps":
@@ -867,11 +951,11 @@ func _apply_tooltips(on: bool) -> void:
 		theme.set_font_size("font_size", "TooltipLabel", 1)
 
 
-## Guarda como a tela estava (o alto, as sobreposições e o modo de mapa).
+## Guarda como a tela estava (o menu, as sobreposições e o modo de mapa).
 func _remember_session() -> void:
 	if options_panel == null or territories == null:
 		return
-	settings.set_value("hud_minimized", top_hud.minimized)
+	settings.set_value("menu_open", not top_hud.minimized)
 	settings.set_value("legend", _presence.legend_check.button_pressed)
 	settings.set_value("country_names", _country_names)
 	settings.set_value("rivers", _presence.rivers_check.button_pressed)
@@ -883,8 +967,8 @@ func _remember_session() -> void:
 
 
 func _restore_session() -> void:
-	if settings.value("remember_hud") and settings.value("hud_minimized"):
-		top_hud.set_minimized(true)
+	if settings.value("remember_hud"):
+		top_hud.set_minimized(not settings.value("menu_open"))
 	if settings.value("remember_overlays"):
 		_presence.legend_check.button_pressed = settings.value("legend")
 		_presence.names_check.button_pressed = settings.value("country_names")
@@ -902,7 +986,7 @@ func _restore_session() -> void:
 			var subs: bool = settings.value("map_subdivisions") and level == "pais"
 			territories.set_subdivisions_view(subs)
 			territories.show_level(level)
-			mode_rail.show_level(territories.territory_level, subs)
+			_mark_mode()
 
 
 # --- Casos de uso ---------------------------------------------------------------------------------------------
@@ -912,6 +996,8 @@ func set_layer(index: int) -> void:
 	var selected: Dictionary = MapLayers.LAYERS[index]
 	if resources != null:
 		resources.set_rec(false)  # outro mapa escolhido é outro modo: o Rec sai
+	if selected["kind"] != "political":
+		diplomacy.set_on(false)
 	var t_l := PerfMonitor.start()
 	material.show_layer(selected)
 	PerfMonitor.stop("trocar camada (" + str(selected["file"] if selected.has("file") else selected["kind"]) + ")", t_l)
@@ -939,6 +1025,7 @@ func set_tool(op: int) -> void:
 	if op != ToolPanel.NAVIGATE:
 		resources.cancel_click()
 		production.cancel_click()
+		chronicle.cancel_click()
 	if territories.painting_territory:  # escolher uma ferramenta da barra sai do modo pintar território
 		territories.stop_painting()
 	if brush.active:
@@ -1031,6 +1118,7 @@ func _on_clock_changed() -> void:
 	_show_terrain_date()
 	territories.show_date(clock.view_time if clock.viewing else PRESENT)
 	domains.set_time(clock.shown())
+	diplomacy.refresh()  # as relações são as da data mostrada
 	material.set_season(SeasonalTemperature.july_weight(clock.shown()))
 	time_bar.show_clock(clock)
 	if selected_dir != Vector3.ZERO:  # o ponto fixado mostra os dados da data exibida
@@ -1043,6 +1131,8 @@ func select(n: Vector3) -> void:
 		layer_panel.show_selection(ruler.text())
 		return
 	if production.click(n):
+		return
+	if chronicle.click(n):
 		return
 	if resources.click(n, maxf(20.0, globe.camera_altitude_km() * 0.02)):
 		return
@@ -1079,13 +1169,10 @@ func describe(n: Vector3) -> String:
 	var h := terrain.HeightAt(n)
 	var coords := ("Lat %.2f° %s · Lon %.2f° %s" % [
 		absf(ll.x), "N" if ll.x >= 0.0 else "S", absf(ll.y), "L" if ll.y >= 0.0 else "O"]).replace(".", ",")
-	var head := "%s\nAltitude %s m (%s · estático)" % [coords, LayerPanel._thousands(roundi(h)), "terra" if h >= 0.0 else "mar"]
+	var head := "%s\nAltitude %s m (%s)" % [coords, LayerPanel._thousands(roundi(h)), "terra" if h >= 0.0 else "mar"]
 	if seasonal != null and MapLayers.LAYERS[layer]["kind"] == "season":
 		return head + "\n" + _season_line(n)
-	var test := DemoModule.value_at(n, clock.shown())
-	if not test.has("value"):
-		return "%s\n%s: indisponível em %s" % [head, DemoModule.NAME, test["date"]]
-	return (head + "\n%s: %+.1f %s (%s · %s)" % [DemoModule.NAME, test["value"], test["unit"], test["state"], test["date"]]).replace(".", ",")
+	return head
 
 
 ## A temperatura estimada em n na data exibida, com condição, origem e incerteza (nunca como se fosse medida).

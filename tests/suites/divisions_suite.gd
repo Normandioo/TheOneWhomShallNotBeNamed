@@ -16,12 +16,14 @@ func _editing(aren: int, state: int, county: int) -> void:
 		return fail("a divisão aberta é a destacada no mapa: %d" % terr._highlighted)
 	sheet.division_editor.name.text = "Vale Salgado"
 	sheet.division_editor.name.text_submitted.emit("Vale Salgado")
-	if reg.Name(county) != "Vale Salgado" or sheet.division_rows[county].text != "Vale Salgado":
+	await frames(2)
+	if reg.Name(county) != "Vale Salgado" or sheet.division_table._items[county].get_text(0) != "Vale Salgado":
 		return fail("o nome muda na linha: %s" % reg.Name(county))
 	sheet.division_editor.name.text = "Vale do Sal"
 	sheet.division_editor.name.text_submitted.emit("Vale do Sal")
 	sheet.division_editor.total.text = "abc"
 	sheet.division_editor.total.text_submitted.emit("abc")
+	await frames(2)
 	if not sheet.division_editor.message.visible or reg.Sheet(county, hub.shown_t).population.has_total:
 		return fail("população que não é número avisa e não grava")
 	sheet.division_editor.total.text = "12.500"
@@ -46,13 +48,13 @@ func _editing(aren: int, state: int, county: int) -> void:
 	sheet.division_search.text = "zzz"
 	sheet.division_search.text_changed.emit("zzz")
 	await frames(2)
-	if sheet.division_rows[state].is_visible_in_tree():
+	if not sheet.division_table.ids().is_empty():
 		return fail("o filtro esconde o que não casa")
 	sheet.division_search.text = "sal"
 	sheet.division_search.text_changed.emit("sal")
 	await frames(2)
-	if not sheet.division_rows[county].is_visible_in_tree() or not sheet.division_rows[state].is_visible_in_tree():
-		return fail("o filtro acha a de dentro e mostra a de cima")
+	if sheet.division_table.ids() != [county] or sheet.division_table._items[county].get_text(2) != reg.Name(state) or not sheet.division_totals.text.contains("1 de 2"):
+		return fail("o filtro acha a de dentro e diz dentro de quem ela está: %s" % sheet.division_totals.text)
 	sheet.division_search.text = ""
 	sheet.division_search.text_changed.emit("")
 	sheet.toggle_division(state)
@@ -65,7 +67,7 @@ func _editing(aren: int, state: int, county: int) -> void:
 		return fail("pintar dentro abre o rascunho já com a de cima: %d" % terr._draft_parent)
 	terr.discard_draft()
 	hub.open(aren)
-	sheet.show_page("Território")
+	sheet.show_page("Subdivisões")
 	await frames(3)
 	sheet.open_division = 0
 	sheet.toggle_division(county)
@@ -374,7 +376,7 @@ func _screen() -> void:
 	await frames(6)
 	var sheet = hub.sheet
 	var state: int = sheet.open_division
-	if hub.current() != aren or sheet.active_page() != "Território" or not sheet.division_rows.has(state):
+	if hub.current() != aren or sheet.active_page() != "Subdivisões" or not sheet.division_table.ids().has(state):
 		return fail("criada, ela aparece aberta na lista do país: %s %s %s" % [hub.current(), sheet.active_page(), state])
 	if reg.Kind(state) != "provincia" or reg.DivisionName(state) != "Estado" or reg.LevelName(aren, 1) != "Estado" or reg.TerritoryParent(state) != aren:
 		return fail("criar pelo cartão faz um Estado de Aren: %s %s" % [reg.Kind(state), reg.DivisionName(state)])
@@ -392,7 +394,7 @@ func _screen() -> void:
 	var county: int = sheet.open_division
 	if reg.Kind(county) != "municipio" or reg.TerritoryParent(county) != state or reg.DivisionName(county) != "Condado":
 		return fail("o segundo nível: %s %s" % [reg.Kind(county), reg.DivisionName(county)])
-	if hub.current() != aren or sheet.division_editor.get("id", 0) != county or not sheet.division_rows[state].is_visible_in_tree():
+	if hub.current() != aren or sheet.division_editor.get("id", 0) != county or not sheet.division_table.ids().has(state):
 		return fail("a de dentro abre na lista, com a de cima à vista")
 	await save("subdivisao_lista")
 	await _editing(aren, state, county)
@@ -410,7 +412,7 @@ func _screen() -> void:
 	await save("subdivisao_ficha")
 	sheet.back_button.pressed.emit()
 	await frames(4)
-	if hub.current() != aren or sheet.open_division != county or sheet.active_page() != "Território":
+	if hub.current() != aren or sheet.open_division != county or sheet.active_page() != "Subdivisões":
 		return fail("voltar leva à lista do país com a linha aberta")
 
 	# Pelos Registros e pelo mapa: o país com a linha aberta.
@@ -432,14 +434,14 @@ func _screen() -> void:
 		return fail("o clique na vista de subdivisões abre a linha da mais funda e a destaca: %s %s %s" % [hub.current(), sheet.open_division, terr._highlighted])
 	await save("subdivisao_mapa")
 	terr.set_subdivisions_view(false)
-	sheet.show_page("Povo")
+	sheet.set_page_open(false, "Subdivisões")
 	await frames(3)
 	if terr._highlighted != aren:
 		return fail("fora da lista o destaque volta ao país")
 
 	hub.open(aren)
 	await frames(4)
-	sheet.show_page("Território")
+	sheet.show_page("Subdivisões")
 	await frames(3)
 	sheet.level_toggle.pressed.emit()
 	await frames(3)

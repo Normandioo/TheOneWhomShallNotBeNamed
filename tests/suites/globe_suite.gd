@@ -56,6 +56,7 @@ func run() -> void:
 
 	# As opções das sobreposições: a legenda liga e desliga; "Rios em destaque" liga o global do shader e solta os rios ao desligar.
 	var panel = main.domains.presence_panel
+	main.mode_rail.show()  # a legenda acompanha a janela Mapas
 	panel.legend_check.button_pressed = false
 	if main.legend.visible:
 		return fail("com a opção desligada a legenda deveria sumir")

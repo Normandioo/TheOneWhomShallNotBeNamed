@@ -1,5 +1,5 @@
 extends PanelContainer
-## A legenda do modo de mapa Rec, acima dos modos de mapa: um recurso por linha (ícone da categoria na cor dele e quantos lugares tem),
+## A legenda do modo de mapa Recursos, acima dos modos de mapa: um recurso por linha (ícone da categoria na cor dele e quantos lugares tem),
 ## com a caixa que o mostra ou esconde, e Todos/Nenhum. Só mostra e pede: quem desenha é o resource_controller.
 
 const UiKit = preload("res://scripts/ui/ui_kit.gd")
@@ -23,9 +23,9 @@ func _init() -> void:
 	box.add_theme_constant_override("separation", 4)
 	add_child(box)
 	var title := Label.new()
-	title.text = "RECURSOS NO MAPA"
+	title.text = "Recursos no mapa"
 	UiKit.style_heading(title)
-	title.add_theme_font_size_override("font_size", 13)
+	title.add_theme_font_size_override("font_size", 14)
 	box.add_child(title)
 	rows = VBoxContainer.new()
 	rows.add_theme_constant_override("separation", 0)
@@ -35,7 +35,7 @@ func _init() -> void:
 	for pair in [["Todos", true], ["Nenhum", false]]:
 		var b := Button.new()
 		b.text = pair[0]
-		b.add_theme_font_size_override("font_size", 12)
+		b.add_theme_font_size_override("font_size", 14)
 		b.pressed.connect(func() -> void:
 			for id in checks.keys():
 				if checks.has(id) and checks[id].button_pressed != pair[1]:
@@ -45,7 +45,7 @@ func _init() -> void:
 	note.text = "Clique num lugar do mapa para abrir o recurso. Os fabricados ficam nas cidades."
 	note.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	note.custom_minimum_size.x = WIDTH - 24
-	note.add_theme_font_size_override("font_size", 12)
+	note.add_theme_font_size_override("font_size", 14)
 	note.modulate.a = 0.7
 	box.add_child(note)
 
@@ -78,5 +78,5 @@ func show_entries(entries: Array, hidden: Dictionary) -> void:
 	if entries.is_empty():
 		var empty := Label.new()
 		empty.text = "Nenhum recurso no mapa ainda."
-		empty.add_theme_font_size_override("font_size", 13)
+		empty.add_theme_font_size_override("font_size", 14)
 		rows.add_child(empty)

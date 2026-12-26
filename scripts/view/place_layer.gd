@@ -289,9 +289,8 @@ func _place_label(first: Dictionary, text: String) -> void:
 	label.fixed_size = true
 	label.pixel_size = LABEL_PIXEL
 	label.font_size = int(first.get("font_size", 32))
-	label.outline_size = 10
+	label.outline_size = 14
 	label.outline_modulate = Color(0, 0, 0, 0.9)
-	label.modulate = _color_of(first).lightened(0.25)
 	label.no_depth_test = true  # com teste de profundidade o relevo cortava o nome ao girar o globo; o lado de trás é escondido em _process
 	label.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT
 	label.position = at(EvronGeo.dir(first.lat, first.lon), radius, HEIGHT + 0.0008)

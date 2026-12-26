@@ -312,11 +312,10 @@ func _editor() -> void:
 	main.globe.focus(Geo.dir(0, 0), 2.6)
 	await frames(40)
 	await _click(_screen(-1, -10))
-	main.windows.press("territorio")  # o pincel de fronteira fica na janela Território
 	await frames(2)
-	if hub.current() != selected or not hub.sheet._boundary_brush.is_visible_in_tree():
+	if hub.current() != selected or not hub.sheet._tools.boundary.is_visible_in_tree():
 		return fail("clicar no país deve selecioná-lo e revelar o pincel de fronteira na ficha")
-	await _click(hub.sheet._boundary_brush.get_global_rect().get_center())
+	await _click(hub.sheet._tools.boundary.get_global_rect().get_center())
 	var panel = main.territories.territory_panel
 	if main.territories.territory_mode != "fronteira" or main.territories.territory_owner != selected or hub.sheet.visible:
 		return fail("o pincel deve ativar o país clicado e liberar o mapa para desenhar")

@@ -9,15 +9,16 @@ const Steps = preload("res://scripts/app/tutorial_steps.gd")
 const BASIC := "basico"
 ## [grupo, [[chave, nome]]]: a ordem do menu Opções → Ajuda
 const GROUPS := [
-	["Começo", [["basico", "Tutorial básico"], ["alto", "O alto da tela"], ["tempo", "Tempo, busca e menu Mundo"], ["mapas", "Modos de mapa"]]],
-	["Menus do cadastro selecionado", [["ficha", "Ficha"], ["governo", "Relações"], ["povo", "Culturas"], ["populacao", "População"], ["pg_territorio", "Território"], ["pg_calendarios", "Calendários do cadastro"]]],
-	["Telas", [["registros", "Lista geral"], ["sobreposicoes", "Sobreposições"]]],
+	["Começo", [["basico", "Tutorial básico"], ["alto", "O menu e a ficha"], ["tempo", "Tempo, busca e menu Mundo"], ["mapas", "Modos de mapa"]]],
+	["Menus do cadastro selecionado", [["ficha", "Ficha"], ["dados", "Dados"], ["governo", "Relações"], ["povo", "Culturas"], ["populacao", "População"], ["pg_territorio", "Território"], ["divisoes", "Subdivisões"], ["lugares", "Lugares"], ["pg_calendarios", "Calendários do cadastro"]]],
+	["Telas", [["registros", "Lista geral"], ["cronica", "Crônica"], ["cidades", "Cidades"], ["sobreposicoes", "Sobreposições"]]],
 	["Ferramentas", [["territorio", "Pincel de território"], ["relevo", "Esculpir relevo"], ["recursos", "Recursos"], ["povoados", "Economia"]]],
 	["Janelas do menu Mundo", [["calendarios", "Calendários do mundo"], ["tipos", "Tipos, campos e vínculos"], ["regras", "Regras"]]],
 ]
-## chave -> a página da ficha
-const SHEET_PAGES := {"ficha": "Ficha", "governo": "Governo", "povo": "Povo", "populacao": "População", "pg_territorio": "Território", "pg_calendarios": "Calendários"}
-const ALWAYS_THERE := ["basico", "alto", "tempo", "mapas"]  # estão sempre na tela: não há "primeira vez que abre"
+## chave -> a página da ficha (cada uma é uma janela)
+const SHEET_PAGES := {"dados": "Ficha", "governo": "Governo", "povo": "Povo", "populacao": "População", "pg_territorio": "Território", "divisoes": "Subdivisões", "lugares": "Lugares", "pg_calendarios": "Calendários"}
+const ALWAYS_THERE := ["basico", "alto", "tempo"]  # estão sempre na tela: não há "primeira vez que abre"
+const WINDOWS := {"recursos": "resources", "povoados": "settlements", "registros": "search", "cronica": "chronicle", "cidades": "cities", "mapas": "maps", "sobreposicoes": "overlays"}  # as janelas soltas, além da ficha
 const DIALOGS := {"tipos": "types", "regras": "rules"}  # os que são janelas: chave -> painel no _dock do Main
 
 var overlay
@@ -25,6 +26,7 @@ var current := ""        # o tutorial perguntado ou em andamento ("" = nenhum)
 var auto := false        # oferecer sozinho (no jogo de verdade; nos testes só quando eles ligam)
 var _main
 var _settings
+var _subject := 0        # o cadastro de que o tutorial fala: fechar a ficha tira a seleção, e "Mostrar de novo" o reabre
 var _pending := ""       # pedido no menu ou no "?": começa quando o menu aparecer
 
 
@@ -54,21 +56,25 @@ func setup(main, tutorial_overlay, settings) -> void:
 	main._dock["resources"].tutorial_requested.connect(request.bind("recursos"))
 	main._dock["settlements"].tutorial_requested.connect(request.bind("povoados"))
 	main._dock["search"].tutorial_requested.connect(request.bind("registros"))
+	main._dock["chronicle"].tutorial_requested.connect(request.bind("cronica"))
+	main._dock["cities"].tutorial_requested.connect(request.bind("cidades"))
 	main._presence.tutorial_requested.connect(request.bind("sobreposicoes"))
 	main.mode_rail.tutorial_requested.connect(request.bind("mapas"))
 	main._dock["calendar"].tutorial_requested.connect(request.bind("calendarios"))
 	main._dock["types"].tutorial_requested.connect(request.bind("tipos"))
 	main._dock["rules"].tutorial_requested.connect(request.bind("regras"))
 	for pair in [["territorio", main._dock["territory"]], ["relevo", tool_panel.edit_bar], ["recursos", main._dock["resources"]], ["povoados", main._dock["settlements"]],
-			["registros", main._dock["search"]], ["sobreposicoes", main._presence], ["calendarios", main._dock["calendar"]]]:
+			["registros", main._dock["search"]], ["cronica", main._dock["chronicle"]], ["cidades", main._dock["cities"]], ["sobreposicoes", main._presence], ["mapas", main.mode_rail], ["calendarios", main._dock["calendar"]]]:
 		pair[1].visibility_changed.connect(_on_menu.bind(pair[0]))
 	for key in DIALOGS:
 		var dialog: Window = _dialog(key)
 		dialog.visibility_changed.connect(_on_menu.bind(key))
 	if sheet != null:
-		sheet.tutorial_requested.connect(func() -> void: request(_sheet_key()))
-		sheet.visibility_changed.connect(_on_sheet)
-		sheet.page_changed.connect(func(_page: String) -> void: _on_sheet())
+		sheet.tutorial_requested.connect(request.bind("ficha"))
+		sheet.visibility_changed.connect(_on_menu.bind("ficha"))
+		sheet.page_tutorial_requested.connect(func(page: String) -> void: request(SHEET_PAGES.find_key(page)))
+		for key in SHEET_PAGES:
+			sheet.page_windows[SHEET_PAGES[key]].visibility_changed.connect(_on_menu.bind(key))
 
 
 static func name_of(key: String) -> String:
@@ -113,8 +119,10 @@ func is_open(key: String) -> bool:
 		return true
 	if SHEET_PAGES.has(key):
 		var sheet = m.domains.sheet
-		return sheet != null and sheet.visible and sheet.active_page() == SHEET_PAGES[key]
+		return sheet != null and sheet.is_page_open(SHEET_PAGES[key])
 	match key:
+		"ficha":
+			return m.domains.sheet != null and m.domains.sheet.visible
 		"territorio":
 			return m._dock["territory"].visible
 		"relevo":
@@ -125,8 +133,14 @@ func is_open(key: String) -> bool:
 			return m._dock["settlements"].visible
 		"registros":
 			return m._dock["search"].visible
+		"cronica":
+			return m._dock["chronicle"].visible
+		"cidades":
+			return m._dock["cities"].visible
 		"sobreposicoes":
 			return m._presence.visible
+		"mapas":
+			return m.mode_rail.visible
 		"calendarios":
 			return m._dock["calendar"].visible
 		"tipos", "regras":
@@ -137,16 +151,20 @@ func is_open(key: String) -> bool:
 ## Abre o menu. Devolve o que falta quando não dá para abrir sozinho ("" = abriu ou está abrindo).
 func _open(key: String) -> String:
 	var m = _main
-	if SHEET_PAGES.has(key):
-		var page: String = SHEET_PAGES[key]
+	if SHEET_PAGES.has(key) or key == "ficha":
 		var sheet = m.domains.sheet
 		if m.domains.current() == 0:
 			return "Clique num país no mapa (ou escolha um cadastro na Lista geral): o tutorial começa quando a ficha estiver aberta."
+		if key == "ficha":
+			sheet.keep_closed = false
+			sheet.show()
+			return ""
+		var page: String = SHEET_PAGES[key]
 		sheet.show_page(page)
 		if sheet.current_id() != m.domains.current():
 			m.domains.refresh_sheet()
 		if not sheet.has_page(page):
-			return "Este cadastro não tem a página %s. Selecione um país, uma província ou um município: o tutorial começa sozinho." % page
+			return "Este cadastro não tem a janela %s. Selecione um país, uma província ou um município: o tutorial começa sozinho." % page
 		return ""
 	match key:
 		"territorio":
@@ -159,8 +177,14 @@ func _open(key: String) -> String:
 			m.production.set_open(true)
 		"registros":
 			m._dock["search"].visible = true
+		"cronica":
+			m.chronicle.set_open(true)
+		"cidades":
+			m.cities.set_open(true)
 		"sobreposicoes":
 			m.mode_rail._overlays.button_pressed = true
+		"mapas":
+			m.mode_rail.show()
 		"calendarios":
 			m._open_config("calendarios")
 		"tipos", "regras":
@@ -170,24 +194,6 @@ func _open(key: String) -> String:
 
 func _dialog(key: String) -> Window:
 	return _main._dock[DIALOGS[key]]._dialog
-
-
-func _sheet_key() -> String:
-	for key in SHEET_PAGES:
-		if SHEET_PAGES[key] == _main.domains.sheet.active_page():
-			return key
-	return "ficha"
-
-
-## A ficha apareceu, sumiu ou trocou de página.
-func _on_sheet() -> void:
-	var sheet = _main.domains.sheet
-	if not sheet.visible:
-		if overlay.asking and SHEET_PAGES.has(current) and _pending == "":
-			overlay.close()
-			_end()
-		return
-	_appeared(_sheet_key())
 
 
 ## Um menu apareceu ou sumiu.
@@ -253,9 +259,13 @@ func _settle() -> void:
 
 
 func _run(key: String) -> void:
-	if key in ["basico", "alto", "tempo", "mapas"]:
-		_main.top_hud.set_minimized(false)  # os destaques falam do alto aberto
+	if key in ALWAYS_THERE:
+		_main.top_hud.set_minimized(false)  # os destaques falam do menu aberto
 	current = key
+	_subject = _main.domains.current()
+	var window: String = "sheet_" + SHEET_PAGES[key] if SHEET_PAGES.has(key) else "sheet" if key == "ficha" else WINDOWS.get(key, "")
+	if window != "":
+		_main.windows.reveal(window)  # minimizada ou atrás de outra, o destaque não teria o que mostrar
 	_move_to(key)
 	overlay.run(Steps.of(key, _main).map(func(s): return _prepared(key, s)))
 
@@ -280,6 +290,8 @@ func _prepared(key: String, s: Dictionary) -> Dictionary:
 	var prep: Callable = s.get("prep", Callable())
 	out.show = func() -> void:
 		if not is_open(key):
+			if (key == "ficha" or SHEET_PAGES.has(key)) and _main.domains.current() == 0:
+				_main.domains.open(_subject)
 			_open(key)
 		if prep.is_valid():
 			prep.call()

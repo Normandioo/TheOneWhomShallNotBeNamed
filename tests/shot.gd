@@ -27,6 +27,8 @@ const HEADLESS_SUITES := [
 	"res://tests/suites/generation_suite.gd",
 	"res://tests/suites/production_suite.gd",
 	"res://tests/suites/details_suite.gd",
+	"res://tests/suites/diplomacy_suite.gd",
+	"res://tests/suites/chronicle_suite.gd",
 ]
 const SCENE_SUITES := [
 	"res://tests/suites/globe_suite.gd",

@@ -1,5 +1,6 @@
 extends RefCounted
-## O designer de tipos (E2): cria tipos de entidade, campos (com validação), camadas do mapa e tipos de vínculo. Quem grava é o Registry;
+## O designer de tipos (E2): cria tipos de entidade, campos (com validação), camadas do mapa e tipos de vínculo, e muda as relações entre
+## países (estas com desfazer, porque o histórico pode ter um vínculo que as usa). Quem grava é o Registry;
 ## depois de cada criação, os menus de tipo, as camadas de presença e a ficha aberta se refazem.
 
 const UiKit = preload("res://scripts/ui/ui_kit.gd")
@@ -16,8 +17,22 @@ func setup(domain_hub, panel) -> void:
 	types_panel = panel
 	if not hub.usable:
 		return
-	hub.search.types_requested.connect(panel.open_dialog)
+	hub.search.types_requested.connect(func() -> void:
+		_refresh_diplomacy()  # quais relações estão em uso (só as sem uso se apagam)
+		panel.open_dialog())
 	panel.show_types(registry.EntityTypes())
+	_refresh_diplomacy()
+	if hub.commands != null:
+		hub.commands.applied.connect(func(_cmd: Object) -> void: _refresh_diplomacy())
+	panel.diplomacy_saved.connect(func(code: String, label: String, in_label: String, rgb: int, in_rgb: int) -> void:
+		if label.strip_edges() == "":
+			panel.show_message("Dê um nome à relação.")
+			return
+		var saved = hub.record("Mudar tipo de relação", func(): return registry.SaveDiplomacyType(code, label, in_label, rgb, in_rgb), 0)
+		_types_done(saved, "Relação \"%s\" gravada." % label.strip_edges(), "Não deu para gravar a relação (já existe uma com esse nome, ou falta o nome do outro lado)."))
+	panel.diplomacy_deleted.connect(func(code: String) -> void:
+		hub.record("Apagar tipo de relação", func(): return registry.DeleteDiplomacyType(code), 0)
+		_types_done(true, "Relação apagada (Ctrl+Z desfaz).", ""))
 	panel.type_requested.connect(func(label: String) -> void:
 		if label.strip_edges() == "":
 			panel.show_message("Dê um nome ao tipo.")
@@ -65,4 +80,9 @@ func _types_done(result, ok_text: String, fail_text: String) -> void:
 		hub.presence_panel.refresh_layers()
 		hub.redraw_map()
 	types_panel.show_types(registry.EntityTypes())
+	_refresh_diplomacy()
 	hub.refresh_sheet()
+
+
+func _refresh_diplomacy() -> void:
+	types_panel.show_diplomacy(registry.DiplomacyTypes())

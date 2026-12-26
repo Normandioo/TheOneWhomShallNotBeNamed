@@ -377,7 +377,7 @@ func _run_profiles() -> void:
 	var salt: int = int(reg.ResourceTypes("Sal")[0].id)
 	res.panel.type_chosen.emit(salt)
 	await frames(2)
-	if res.panel.tab != res.panel.TAB_MAP or res.panel.list_box.visible or res.panel.title.text != "SAL" or res.panel.generator.is_visible_in_tree():
+	if res.panel.tab != res.panel.TAB_MAP or res.panel.list_box.visible or res.panel.title.text != "Sal" or res.panel.generator.is_visible_in_tree():
 		return fail("abrir um recurso mostra a aba No mapa")
 	res.panel.occurrence_chosen.emit(int(reg.Occurrences(salt)[0].id))
 	await frames(5)

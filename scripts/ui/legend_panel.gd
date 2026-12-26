@@ -4,6 +4,7 @@ extends PanelContainer
 const UiKit = preload("res://scripts/ui/ui_kit.gd")
 
 const WIDTH := 260
+const MAX_HEIGHT := 260.0  # daí em diante, rola
 
 var _title: Label
 var _body: VBoxContainer
@@ -16,11 +17,14 @@ func _init() -> void:
 	add_theme_stylebox_override("panel", UiKit.panel_style())
 	var scroll := ScrollContainer.new()
 	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
-	scroll.custom_minimum_size = Vector2(WIDTH, 150)
+	scroll.custom_minimum_size = Vector2(WIDTH, 0)
 	add_child(scroll)
 	var box := VBoxContainer.new()
 	box.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	scroll.add_child(box)
+	box.minimum_size_changed.connect(func() -> void:
+		scroll.custom_minimum_size.y = minf(box.get_combined_minimum_size().y, MAX_HEIGHT)
+		reset_size.call_deferred())
 	_title = Label.new()
 	UiKit.style_heading(_title)
 	_title.add_theme_font_size_override("font_size", 16)
@@ -35,7 +39,7 @@ func _init() -> void:
 	_stale = Label.new()
 	_stale.text = "Terreno editado: esta camada é do mapa original e não acompanha o relevo novo."
 	_stale.autowrap_mode = TextServer.AUTOWRAP_WORD
-	_stale.add_theme_color_override("font_color", Color(1.0, 0.75, 0.3))
+	_stale.add_theme_color_override("font_color", UiKit.WARN_INK)
 	_stale.visible = false
 	box.add_child(_stale)
 

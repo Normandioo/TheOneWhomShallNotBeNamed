@@ -17,9 +17,9 @@ signal rec_changed(on: bool)    # o modo de mapa Rec ligou ou desligou (a barra 
 signal rec_drawn                # o Rec foi redesenhado: a legenda relê rec_entries e rec_hidden
 
 var rec := false                # o modo de mapa Rec: todos os recursos juntos, cada um na sua cor
-var rec_hidden := {}            # tipo -> true: desligado na legenda do Rec
+var rec_hidden := {}            # tipo -> true: desligado na legenda do modo Recursos
 var rec_entries: Array = []     # o que a legenda mostra: [{id, name, rgb, category, count}]
-var _rec_layers: Array = []     # [tipo, camada] das áreas desenhadas no Rec, na ordem das cores
+var _rec_layers: Array = []     # [tipo, camada] das áreas desenhadas no modo Recursos, na ordem das cores
 var _drawing_rec := false
 var hub
 var panel: ResourcePanel
@@ -160,7 +160,6 @@ func setup(domain_hub, resource_panel, place_layer, command_stack, territory_edi
 		_apply("duplicar ponto", cmd))
 	panel.delete_requested.connect(delete_occurrence)
 	panel.focus_requested.connect(focus)
-	panel.closed.connect(func() -> void: set_open(false))
 
 
 func set_open(open: bool) -> void:
@@ -300,7 +299,7 @@ func set_rec(on: bool) -> void:
 	refresh()
 
 
-## Mostra ou esconde um recurso no Rec (a legenda).
+## Mostra ou esconde um recurso no modo Recursos (a legenda).
 func set_rec_visible(id: int, shown: bool) -> void:
 	if shown:
 		rec_hidden.erase(id)
@@ -342,7 +341,7 @@ func _draw_rec() -> void:
 	rec_drawn.emit()
 
 
-## O clique no Rec: um ponto perto ou a área sob o clique abre o recurso (e o lugar) no painel. true = era de um recurso.
+## O clique no modo Recursos: um ponto perto ou a área sob o clique abre o recurso (e o lugar) no painel. true = era de um recurso.
 func _rec_click(n: Vector3, tolerance_km: float) -> bool:
 	var ll := EvronGeo.lat_lon(n)
 	var picked_type := 0
@@ -524,7 +523,7 @@ func refresh() -> void:
 		else:
 			continue
 		var title: String = o.type if o.name == "" else "%s · %s" % [o.name, o.type]
-		if rec_view:  # no Rec, a quantidade vai junto do nome (sem ela, ninguém extrai)
+		if rec_view:  # no modo Recursos, a quantidade vai junto do nome (sem ela, ninguém extrai)
 			var reserve := float(o.get("reserve", NAN))
 			title += " · " + ("renovável" if renewables.has(int(o.type_id)) else "sem quantidade" if is_nan(reserve) else ResourcePanel._plain(reserve) + (" " + units.get(int(o.type_id), "") if units.get(int(o.type_id), "") != "" else ""))
 		var color := ResourcePanel._color(o.rgb)

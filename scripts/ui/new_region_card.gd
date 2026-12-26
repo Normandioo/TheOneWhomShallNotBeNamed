@@ -67,7 +67,7 @@ func _init() -> void:
 	_change = Button.new()
 	_change.text = "Trocar tipo"
 	_change.flat = true
-	_change.add_theme_font_size_override("font_size", 12)
+	_change.add_theme_font_size_override("font_size", 14)
 	_change.pressed.connect(func() -> void:
 		_chip_row.visible = not _chip_row.visible
 		reset_size())
@@ -112,7 +112,7 @@ func _init() -> void:
 	buttons.add_theme_constant_override("separation", 8)
 	box.add_child(buttons)
 	_create = Button.new()
-	_create.add_theme_stylebox_override("normal", UiKit.active_style())
+	UiKit.primary(_create)
 	_create.pressed.connect(func() -> void:
 		var parent := int(_parent.get("id", 0)) if _kind in SUBDIVISIONS else 0
 		create_requested.emit(_kind, _name.text.strip_edges(), parent, chosen_division_name() if _kind in SUBDIVISIONS else ""))
@@ -276,7 +276,7 @@ func _parent_row() -> void:
 	value.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
 	if _parent.is_empty():
 		value.text = "nada (sem país)"
-		value.modulate = Color(1, 1, 1, 0.6)
+		value.modulate = Color(1, 1, 1, 0.75)
 	else:
 		var share := float(_parent.get("share", 0.0))
 		var what := "País" if _parent.kind == "pais" else String(_parent.get("label", "subdivisão"))
@@ -316,6 +316,6 @@ func _unhandled_key_input(e: InputEvent) -> void:
 func _caption(text: String) -> Label:
 	var l := Label.new()
 	l.text = text
-	l.add_theme_font_size_override("font_size", 13)
+	l.add_theme_font_size_override("font_size", 14)
 	l.modulate = Color(1, 1, 1, 0.65)
 	return l

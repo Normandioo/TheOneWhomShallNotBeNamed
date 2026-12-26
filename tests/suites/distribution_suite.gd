@@ -38,6 +38,7 @@ func run() -> void:
 	r.AddPresence(pais, cidade, "capital", "alta")
 	r.AddPresence(pais, regiao, "territorio", "media")
 	hub.open(pais)
+	open_pages(sheet, ["População"])
 	await frames(1)
 	if sheet.composition_form == null:
 		return fail("a ficha do país deveria ter o formulário de composição")
@@ -55,7 +56,7 @@ func run() -> void:
 	_fill(rows.get_child(1), vales, 40.0)
 	form.visible = true
 	search.hide()
-	sheet.size = Vector2(440, 1040)  # sem a cena, ninguém dá o tamanho da janela
+	sheet.page_windows["População"].size = Vector2(440, 1040)  # sem a cena, ninguém dá o tamanho da janela
 	sheet.show_page("População")
 	await frames(3)
 	await save("composicao_formulario")

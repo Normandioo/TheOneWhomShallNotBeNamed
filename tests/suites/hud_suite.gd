@@ -1,5 +1,5 @@
 extends "res://tests/test_suite.gd"
-## O alto da tela e a janela única: categorias, seleção que sobrevive ao fechar a janela, uma janela por vez, números e avisos.
+## O alto da tela e as janelas soltas: o menu, a ficha em resumo com uma janela por página, várias janelas abertas, números e avisos.
 
 const EvronGeo = preload("res://scripts/data/evron_geo.gd")
 const MapLayers = preload("res://scripts/ui/map_layers.gd")
@@ -12,90 +12,92 @@ func run() -> void:
 	var windows = main.windows
 	var top = main.top_hud
 	await frames(3)
-	if windows.window_open() or not top.category_buttons["ficha"].disabled or top.category_buttons["recursos"].disabled:
-		return fail("sem seleção o mapa abre livre, com as categorias do cadastro desligadas e as do mundo ligadas")
-	ok("sem seleção: nenhuma janela, e só as categorias do mundo ligadas")
+	windows.press_page("ficha")
+	if windows.window_open() or top.window_buttons.values().any(func(b): return b.disabled or b.text == ""):
+		return fail("sem seleção o mapa abre livre, sem ficha para abrir, e o menu do mundo tem todos os nomes")
+	ok("sem seleção: nenhuma janela, e o menu do mundo inteiro ligado")
 
 	var aren: int = reg.Create("pais", "Aren")
 	var province: int = reg.Create("provincia", "Alta Aren")
 	reg.Link(province, aren, "provincia_de")
 	hub.open(aren)
 	await frames(2)
-	if not sheet.visible or top._name.text != "AREN" or top.category_buttons["povo"].disabled:
-		return fail("abrir um país mostra a janela e o põe no emblema: %s" % top._name.text)
-	var texts: Array = top.stat_buttons.map(func(b): return b.text)
-	if not texts.has("sem total") or not texts.has("1 divisão"):
-		return fail("os números do alto: %s" % [texts])
-	var tips: Array = windows.alerts.get_children().map(func(b): return b.tooltip_text)
-	if not tips.has("1 divisão sem território") or not tips.has("Sem população total") or not tips.has("Sem território pintado"):
-		return fail("os avisos do país: %s" % [tips])
-	ok("o alto mostra o país, os números e os avisos")
+	var summary := func(line: String) -> String: return sheet.overview.lines[line].fold.tooltip_text
+	if not sheet.visible or windows.bars["sheet"]._title.text != "Aren":
+		return fail("abrir um país mostra a ficha com o nome dele: %s" % windows.bars["sheet"]._title.text)
+	if summary.call("População") != "sem total" or not summary.call("Território").contains("1 divisão"):
+		return fail("os números da ficha: %s, %s" % [summary.call("População"), summary.call("Território")])
+	var warnings := func() -> Array: return windows.alerts.get_children().map(func(b): return b.text)
+	for text in ["1 divisão sem território", "Sem população total", "Sem território pintado"]:
+		if not warnings.call().has(text):
+			return fail("os avisos do país: %s" % [warnings.call()])
+	ok("a ficha mostra o país, os números e os avisos")
 
-	top.category_buttons["populacao"].pressed.emit()
-	if not sheet.visible or sheet.active_page() != "População" or not top.category_buttons["populacao"].button_pressed:
-		return fail("o botão População abre a página dela e fica marcado")
+	sheet.overview.lines["População"].open.pressed.emit()
+	if not sheet.visible or sheet.active_page() != "População" or not windows.bars["sheet_População"]._title.text.begins_with("Aren"):
+		return fail("o botão da linha abre a janela População, com o país no título: %s" % sheet.active_page())
 	sheet.total_set.emit("5000")
 	await frames(2)
-	if not top.stat_buttons.any(func(b): return b.text == "5.000") or windows.alerts.get_children().any(func(b): return b.tooltip_text == "Sem população total"):
-		return fail("definir o total atualiza o número do alto e tira o aviso")
-	top.category_buttons["populacao"].pressed.emit()
-	if sheet.visible or hub.current() != aren or top._name.text != "AREN":
-		return fail("apertar de novo fecha a janela e o país continua selecionado")
-	hub.set_time(hub.shown_t + 86400)  # o relógio andou: a ficha é relida sem reabrir a janela
+	if summary.call("População") == "sem total" or warnings.call().has("Sem população total"):
+		return fail("definir o total atualiza a ficha e tira o aviso")
+	windows.press_page("populacao")
+	if sheet.is_page_open("População") or not sheet.visible or hub.current() != aren:
+		return fail("apertar de novo fecha só a janela da página")
+	sheet.show_page("Povo")
+	windows.bars["sheet"].close_requested.emit()
+	if windows.window_open() or hub.current() != 0:
+		return fail("fechar a ficha leva as janelas dela e tira a seleção")
+	hub.set_time(hub.shown_t + 86400)  # o relógio andou
 	hub.refresh_sheet()
 	if sheet.visible:
-		return fail("reler a ficha não pode reabrir a janela fechada")
-	ok("a categoria abre e fecha a janela; fechada, a seleção continua e o relógio não a reabre")
+		return fail("o relógio não pode reabrir a ficha fechada")
+	ok("cada linha abre e fecha a janela dela; fechar a ficha tira a seleção")
 
-	top.category_buttons["povo"].pressed.emit()
+	hub.open(aren)
+	sheet.show_page("Povo")
 	hub.open(province)
-	if not sheet.visible or sheet.active_page() != "Povo":
-		return fail("a categoria escolhida continua ao trocar de cadastro: %s" % sheet.active_page())
+	if not sheet.visible or not sheet.is_page_open("Povo"):
+		return fail("a janela aberta continua ao trocar de cadastro")
+	sheet.set_page_open(false, "Povo")
 	var search = main._dock["search"]
 	var resources = main._dock["resources"]
-	top.category_buttons["recursos"].pressed.emit()
-	if not resources.visible or sheet.visible or search.visible:
-		return fail("Recursos toma o lugar da ficha")
-	windows.toggle_registry()
-	if not search.visible or resources.visible or sheet.visible:
-		return fail("os Registros tomam o lugar dos recursos")
-	top.category_buttons["economia"].pressed.emit()
-	if not main._dock["settlements"].visible or search.visible:
-		return fail("a Economia toma o lugar dos Registros")
-	top.category_buttons["ficha"].pressed.emit()
-	if not sheet.visible or main._dock["settlements"].visible or sheet.active_page() != "Ficha":
-		return fail("a Ficha toma o lugar da Economia")
-	ok("uma janela por vez")
+	top.window_buttons["resources"].pressed.emit()
+	windows.toggle("search")
+	await frames(2)
+	if not resources.visible or not sheet.visible or not search.visible:
+		return fail("Recursos, a Lista geral e a ficha ficam abertos juntos")
+	if not top.window_buttons["resources"].button_pressed or not top.window_buttons["search"].button_pressed or top.window_buttons["countries"].button_pressed:
+		return fail("o menu marca todas as janelas abertas, e só elas")
+	ok("várias janelas abertas ao mesmo tempo")
+	await _windows(windows, sheet, search, resources, aren)
+	if failed:
+		return
 
 	windows.close_window()
 	hub.deselect()
 	await frames(2)
-	if windows.window_open() or hub.current() != 0 or top._name.text != "MUNDO" or windows.alerts.get_child_count() != 0:
+	if windows.window_open() or hub.current() != 0 or windows.alerts.is_visible_in_tree():
 		return fail("tirar a seleção volta ao mundo")
 	var faith: int = reg.Create("religiao", "Via do Sol")
 	hub.open(faith)
-	if not top.category_buttons["povo"].disabled or top.category_buttons["governo"].text != "Relações":
-		return fail("numa religião não há Povo, e Governo vira Relações")
+	await frames(2)
+	if sheet.has_page("Povo") or not sheet.has_page("Governo") or not sheet.overview.lines.has("Relações") or sheet.overview.lines.has("Povo"):
+		return fail("numa religião não há Culturas, e há Relações")
 	ok("tirar a seleção; cadastros sem hierarquia têm Relações")
 
-	# Minimizar o alto: sobra uma faixa fina, a janela sobe para o espaço livre; a escolha vale ao trocar de cadastro.
+	# O menu abre e fecha a fileira das janelas; as abertas continuam onde estão.
 	hub.open(aren)
 	await frames(4)
-	var full_height: float = top.size.y
 	var window_y: float = sheet.position.y
-	top._fold.pressed.emit()
-	await frames(6)
-	if not top.minimized or top.category_buttons["ficha"].is_visible_in_tree() or top.size.y > 50.0 or sheet.position.y >= window_y - 40.0 or not sheet.visible:
-		return fail("minimizado: faixa fina (%d px) e a janela sobe (%d -> %d)" % [top.size.y, window_y, sheet.position.y])
-	hub.open(faith)
-	await frames(4)
-	if not top.minimized or top._mini_name.text != "VIA DO SOL":
-		return fail("trocar de cadastro mantém o alto minimizado e atualiza o nome: %s" % top._mini_name.text)
-	top._expand.pressed.emit()
-	await frames(6)
-	if top.minimized or not top.category_buttons["ficha"].is_visible_in_tree() or absf(top.size.y - full_height) > 1.0 or absf(sheet.position.y - window_y) > 1.0:
-		return fail("expandir volta ao que era: %d de %d px" % [top.size.y, full_height])
-	ok("o alto minimiza e expande, e a janela acompanha")
+	top.toggle_button.button_pressed = true
+	await frames(3)
+	if top.minimized or not top.window_buttons["search"].is_visible_in_tree():
+		return fail("o botão Menu abre a fileira")
+	top.toggle_button.button_pressed = false
+	await frames(3)
+	if not top.minimized or top.window_buttons["search"].is_visible_in_tree() or not sheet.visible or absf(sheet.position.y - window_y) > 1.0:
+		return fail("o botão Menu fecha a fileira e não mexe nas janelas")
+	ok("o menu abre e fecha, e as janelas ficam")
 
 	# Pintar sem nada selecionado: primeiro o tipo; o mapa passa a mostrar esse tipo; o nome vem depois do desenho.
 	hub.deselect()
@@ -156,10 +158,23 @@ func run() -> void:
 	terr.palette_changed.disconnect(keep)
 	ok("pintando província, as divisões se distinguem")
 
+	# Um aviso do relógio no mesmo quadro em que a tela se arruma: o bloco do alto volta ao tamanho do que mostra.
+	main.time_bar.show_message("Marco: um aviso comprido o bastante para ocupar duas linhas do bloco do alto da tela")
+	main._layout()
+	await frames(10)
+	var world: Control = main.tool_panel.world_block
+	if not world.size.is_equal_approx(world.get_combined_minimum_size()) or world.size.y > 200.0:
+		return fail("o bloco do alto ficou esticado: %s, pede %s" % [world.size, world.get_combined_minimum_size()])
+	main.time_bar.show_message("")
+	await frames(3)
+	ok("um aviso do relógio não estica o bloco do alto")
+
 	# Em 1280 × 720 nada do alto, dos modos ou da barra de ferramentas sai da tela nem se sobrepõe.
 	var before: Vector2i = tree.root.size
 	tree.root.size = Vector2i(1280, 720)
 	hub.open(aren)
+	main.mode_rail.show()
+	top.set_minimized(false)
 	await frames(10)
 	var screen := Rect2(Vector2.ZERO, main.hud.size)
 	var pieces := {"alto": main.top_hud, "tempo": main.tool_panel.world_block, "modos": main.mode_rail, "ferramentas": main.tool_panel, "janela": sheet}
@@ -195,3 +210,78 @@ func run() -> void:
 		return fail("apertar e soltar no mapa é um clique: %d" % clicks[0])
 	main.globe.surface_clicked.disconnect(count)
 	ok("o clique da UI não vaza para o mapa")
+
+
+## As janelas soltas: abrem lado a lado, ficam onde o usuário as deixou, minimizam sem fechar, vêm para a frente e o Esc fecha uma por vez.
+func _windows(windows, sheet, search, resources, aren: int) -> void:
+	var before: Vector2i = tree.root.size
+	tree.root.size = Vector2i(1920, 1080)
+	windows.close_window()
+	main.domains.open(aren)
+	windows.press("resources")
+	windows.toggle("search")
+	await frames(4)
+	var open := [sheet, resources, search]
+	for i in open.size():
+		if not Rect2(Vector2.ZERO, main.hud.size).encloses(open[i].get_global_rect()):
+			return fail("a janela %d abre fora da tela: %s" % [i, open[i].get_global_rect()])
+		for j in i:
+			if open[i].get_global_rect().intersects(open[j].get_global_rect()):
+				return fail("com espaço livre as janelas abrem lado a lado: %s e %s" % [open[i].get_global_rect(), open[j].get_global_rect()])
+
+	# Um conteúdo que pede altura demais por um instante (o texto antes de ter largura) não deixa a janela esticada.
+	var tall: Vector2 = resources.size
+	resources.custom_minimum_size.y = 900.0
+	main._layout()
+	await frames(3)
+	resources.custom_minimum_size.y = 0.0
+	await frames(3)
+	if not resources.size.is_equal_approx(tall):
+		return fail("a janela volta à altura dela: %s, era %s" % [resources.size, tall])
+
+	# Arrastar pela barra de título, com o mouse de verdade; a tela se arrumar de novo não a devolve.
+	var bar = windows.bars["sheet"]
+	var from: Vector2 = bar.global_position + Vector2(40, 12)
+	var was: Vector2 = sheet.position
+	await send(button(MOUSE_BUTTON_LEFT, true, from))
+	await send(motion(from + Vector2(300, 90), Vector2(300, 90)))
+	await send(button(MOUSE_BUTTON_LEFT, false, from + Vector2(300, 90)))
+	main._layout()
+	if not sheet.position.is_equal_approx(was + Vector2(300, 90)) or sheet.get_index() != windows.layer.get_child_count() - 1:
+		return fail("a janela fica onde foi solta, na frente das outras: %s, era %s" % [sheet.position, was])
+	if resources.position.x < sheet.size.x:
+		return fail("arrastar uma janela não tira as outras do lugar: %s" % resources.position)
+	await send(motion(from, Vector2(-500, 0)))
+	if not sheet.position.is_equal_approx(was + Vector2(300, 90)):
+		return fail("solto o botão, a janela não segue o mouse")
+
+	# Atrás de outra: o botão a traz para a frente em vez de fechá-la.
+	windows.press("resources")
+	if not resources.visible or resources.get_index() != windows.layer.get_child_count() - 1:
+		return fail("o botão de uma janela coberta a traz para a frente")
+	windows.press("resources")
+	if resources.visible:
+		return fail("à vista, o botão a fecha")
+
+	bar.set_minimized(true)
+	await frames(3)
+	if not sheet.visible or sheet.size.y > 50.0 or sheet._scroll.is_visible_in_tree():
+		return fail("minimizada, sobra a barra e a janela continua aberta: %s" % sheet.size)
+	windows.toggle("sheet")
+	await frames(2)
+	if bar.minimized or sheet.size.y < 300.0 or not sheet._scroll.is_visible_in_tree():
+		return fail("pedida de novo, a minimizada abre inteira: %s" % sheet.size)
+	bar.reset()
+	await frames(2)
+	if sheet.position.x > 20.0:
+		return fail("devolver ao lugar: %s" % sheet.position)
+
+	await send(key(KEY_ESCAPE))
+	if sheet.visible or not search.visible:
+		return fail("Esc fecha só a janela da frente")
+	await send(key(KEY_ESCAPE))
+	if windows.window_open():
+		return fail("Esc de novo fecha a outra")
+	tree.root.size = before
+	await frames(3)
+	ok("janelas soltas: lado a lado, arrastar, vir para a frente, minimizar, devolver ao lugar e Esc")

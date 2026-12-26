@@ -73,6 +73,7 @@ func run() -> void:
 		return fail("trocar de ficha refez a árvore do Índice ou perdeu a seleção")
 	ok("trocar de ficha move a seleção do Índice sem refazer a árvore")
 
+	open_pages(sheet, ["Ficha", "Governo", "Povo", "Território", "Lugares", "População", "Calendários"])
 	# Campos vazios ficam recolhidos; "Adicionar informação" revela um; digitar grava.
 	var f: Dictionary = sheet._fields["pais.governo"]
 	if f.row.visible or sheet._add_menu.item_count != 12 or not sheet._add_menu.visible:
@@ -132,7 +133,7 @@ func run() -> void:
 
 	# Nome: a correção chega ao registro e à busca; nome vazio é desfeito.
 	hub.open(pais)
-	var name_edit: LineEdit = sheet._pages["Ficha"].find_children("*", "LineEdit", true, false)[0]  # o primeiro campo da aba: o nome (dentro do cartão Identidade)
+	var name_edit: LineEdit = sheet._pages["Ficha"].find_children("*", "LineEdit", true, false)[0]  # o primeiro campo da janela Dados: o nome
 	name_edit.text = "Reino de Arên"
 	name_edit.text_submitted.emit("Reino de Arên")
 	if reg.Name(pais) != "Reino de Arên" or not search._list.get_item_text(search._ids.find(pais)).begins_with("Reino de Arên"):
@@ -142,12 +143,12 @@ func run() -> void:
 	if name_edit.text != "Reino de Arên" or reg.Name(pais) != "Reino de Arên":
 		return fail("nome vazio não pode ser aceito")
 	ok("corrigir o nome atualiza o registro e a busca; nome vazio é desfeito")
-	sheet._tab_buttons["Território"].pressed.emit()
+	sheet.set_page_open(false, "Povo")
 	hub.open(pais)
-	if sheet._active_tab != "Território" or not sheet._pages["Território"].visible or sheet._pages["Ficha"].visible:
-		return fail("atualizar a mesma ficha deve preservar a aba e mostrar só o conteúdo dela")
-	sheet._tab_buttons["Ficha"].pressed.emit()
-	ok("abas separam o conteúdo e a ficha mantém a aba ativa ao atualizar")
+	if not sheet.is_page_open("Território") or sheet.is_page_open("Povo") or sheet._pages.has("Povo"):
+		return fail("atualizar a mesma ficha mantém as janelas abertas e não monta a fechada")
+	sheet.show_page("Povo")
+	ok("cada página é uma janela, e atualizar a ficha mantém as abertas")
 
 	# Nomes alternativos e etiquetas.
 	sheet.alias_added.emit("gentilico", "arenês")
@@ -198,14 +199,17 @@ func run() -> void:
 	if reg.TerritoryParent(provincia) != outro_pais or reg.Sheet(provincia, hub.shown_t).links.filter(func(l): return l.outgoing and l.type == "provincia_de").size() != 1:
 		return fail("trocar de país deve substituir o vínculo, não somar")
 	hub.open(provincia)
-	var pickers: Array = ((sheet._pages["Povo"].find_children("*", "VBoxContainer", true, false) if sheet.has_page("Povo") else []) + sheet._pages["Governo"].find_children("*", "VBoxContainer", true, false) + sheet._pages["Território"].find_children("*", "VBoxContainer", true, false)).filter(func(n): return n.get_script() == sheet.EntityPicker)
+	open_pages(sheet, ["Governo", "Povo", "Subdivisões"])
+	var pickers: Array = ((sheet._pages["Povo"].find_children("*", "VBoxContainer", true, false) if sheet.has_page("Povo") else []) + sheet._pages["Governo"].find_children("*", "VBoxContainer", true, false) + sheet._pages["Subdivisões"].find_children("*", "VBoxContainer", true, false)).filter(func(n): return n.get_script() == sheet.EntityPicker)
 	if pickers.size() < 2 or sheet._types.any(func(t): return t.code == "provincia_de" or t.code == "municipio_de"):
 		return fail("a ficha da província deve ter dois seletores (de cima e de baixo) e não repetir o vínculo na lista geral: %d" % pickers.size())
-	for aba in ["Ficha", "Governo", "Povo", "Território", "População"]:  # nenhuma aba pode alargar o painel (largura fixa): senão a ficha sai da tela
-		sheet._select_tab(aba)
-		if sheet.get_combined_minimum_size().x > SheetPanel.WIDTH:
-			return fail("a aba %s alarga a ficha para %d px (o máximo é %d)" % [aba, sheet.get_combined_minimum_size().x, SheetPanel.WIDTH])
-	sheet._select_tab("Ficha")
+	for page in SheetPanel.PAGES:  # o conteúdo não pode pedir mais largura do que a janela tem ao abrir
+		open_pages(sheet, [page])
+		var asks: float = sheet.page_windows[page].get_combined_minimum_size().x
+		if asks > SheetPanel.PAGES[page][1].x:
+			return fail("a janela %s pede %d px (abre com %d)" % [page, asks, SheetPanel.PAGES[page][1].x])
+	if sheet.get_combined_minimum_size().x > SheetPanel.WIDTH:
+		return fail("a ficha pede %d px (o máximo é %d)" % [sheet.get_combined_minimum_size().x, SheetPanel.WIDTH])
 	hub.set_parent(provincia, 0)
 	if reg.TerritoryParent(provincia) != 0:
 		return fail("tirar a província do país")
@@ -228,6 +232,7 @@ func run() -> void:
 	var cultura := _create(UiK.all_kinds().find("cultura"), "Cultura Arenesa")
 	reg.Link(pais, cultura, "cultura_presente")
 	hub.open(pais)
+	open_pages(sheet, ["Povo"])
 	var textos: Array = _texts(sheet._pages["Povo"], [])
 	if not sheet._pages["Povo"].find_children("*", "Button", true, false).any(func(bt): return bt.text == "Cultura Arenesa") or not textos.has("à mão") or sheet._types.any(func(t): return t.code == "cultura_presente"):
 		return fail("a cultura presente aparece em Povo e cultura (à mão) e sai da lista geral: %s" % [textos])
@@ -317,6 +322,7 @@ Neve"  # só 2 nomes
 	ok("painel de calendários: cria com era, virada às 6h e nomes de mês; recusa 2 nomes de mês e 30 de fevereiro")
 
 	hub.open(pais)
+	open_pages(sheet, ["Calendários"])
 	if sheet._calendars.choices.size() != 1 or sheet._calendars.uses.size() != 0:
 		return fail("a ficha deveria oferecer o calendário novo")
 	sheet.calendar_use_added.emit(cal_id, "civil")
@@ -395,6 +401,7 @@ func _map_and_population(pais: int) -> void:
 	var map = hub.map
 	var pp = hub.presence_panel
 	hub.open(pais)
+	open_pages(sheet, ["Lugares", "População"])
 	if map.item_count != 0:
 		return fail("sem presenças, o mapa deveria estar vazio")
 
@@ -513,7 +520,8 @@ func _map_and_population(pais: int) -> void:
 	var den: int = do_vale.id
 	reg.AddDistribution(pais, vale_id, hub.shown_t, "religiao", den, true, false, "media", "", PackedInt64Array([rel1, rel2]), PackedFloat64Array([60.0, 30.0]))
 	hub.open(pais)
-	var linhas := _texts(sheet._body, [])
+	open_pages(sheet, ["População"])
+	var linhas := _texts(sheet.page_windows["População"], [])
 	var tudo := "\n".join(linhas)
 	if not tudo.contains("Via do silêncio: 60%  ≈ 720–900 pessoas") or not tudo.contains("desconhecido: 10%") or not tudo.contains("lista incompleta"):
 		return fail("a composição na ficha:\n%s" % tudo)

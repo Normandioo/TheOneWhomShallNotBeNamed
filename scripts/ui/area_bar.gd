@@ -20,7 +20,7 @@ func _init() -> void:
 	UiKit.style_heading(_title)
 	box.add_child(_title)
 	_new = Button.new()
-	_new.add_theme_stylebox_override("normal", UiKit.active_style())
+	UiKit.primary(_new)
 	_new.pressed.connect(func() -> void: new_requested.emit(_kind))
 	box.add_child(_new)
 	var hint := Label.new()

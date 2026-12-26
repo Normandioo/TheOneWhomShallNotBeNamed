@@ -28,19 +28,12 @@ func run() -> void:
 		return fail("+1 dia, +7 dias e +1 mês deveriam levar a %s, está em %s" % [Calendar.format(want), Calendar.format(clock.now)])
 	if not bar._markers.text.contains("✔"):
 		return fail("o marco demonstrativo (10 dias) deveria constar como ocorrido")
-	main.select(EvronGeo.dir(30.0, 20.0))
-	var at_now: String = main.layer_panel._selection.text
-	if not at_now.contains("Camada de teste (demonstrativa)") or not at_now.contains(Calendar.format(clock.now, false)):
-		return fail("o ponto fixado deveria mostrar a camada de teste na data exibida: " + at_now)
 
 	# Consulta: muda o que se vê, não o presente; os avanços ficam desativados; voltar ao presente retorna pausado.
 	clock.enter_view(Calendar.to_seconds(-110, 6, 1))
 	await frames(2)
 	if clock.now != want or not bar._state.text.contains("CONSULTA") or not bar._advance_buttons[0].disabled:
 		return fail("em consulta a barra deveria avisar e desativar os avanços")
-	var at_past: String = main.layer_panel._selection.text
-	if at_past == at_now or not at_past.contains("indisponível"):
-		return fail("em consulta, o ponto fixado deveria mostrar a data consultada e 'indisponível': " + at_past)
 	clock.exit_view()
 	await frames(2)
 	if clock.viewing or clock.running or clock.now != want or bar._advance_buttons[0].disabled:
@@ -81,6 +74,10 @@ func run() -> void:
 	for piece in ["Temperatura:", "estimado", "Origem:", "Incerteza:", "15 de julho de 3"]:
 		if not text.contains(piece):
 			return fail("o ponto fixado deveria conter '%s': %s" % [piece, text])
+	clock.enter_view(Calendar.to_seconds(3, 1, 15, 12))
+	await frames(2)
+	if not main.layer_panel._selection.text.contains("15 de janeiro de 3"):
+		return fail("o ponto fixado deveria seguir a data consultada: " + main.layer_panel._selection.text)
 	clock.exit_view()
 	main.set_layer(0)
 	bar._window.visible = true
