@@ -81,7 +81,8 @@ static func minerals(folder: String) -> Array:
 	var info = JSON.parse_string(FileAccess.get_file_as_string(folder.path_join(Maps.WORLD_FILE)))
 	if not info is Dictionary or not info.get("origem", {}).has("semente"):
 		return ["", "não é um planeta gerado"]
-	var files := ["Clima.png", "Waterflow.png", "Waterbodies.png", "Vulcanismo.png", "Provincias geologicas.png", "Bedrock.png"]
+	var files := ["Clima.png", "Waterflow.png", "Waterbodies.png", "Vulcanismo.png", "Provincias geologicas.png", "Bedrock.png",
+		"Soil Richness.png", "Soil Depth.png", "Soil Permeability.png"]
 	var maps := []
 	maps.resize(files.size())
 	var group := WorkerThreadPool.add_group_task(func(i: int) -> void:
@@ -95,7 +96,7 @@ static func minerals(folder: String) -> Array:
 			return ["", "falta o mapa " + files[i]]
 	var o: Dictionary = info.origem
 	var made = load("res://scripts/world/PlanetGenerator.cs").new().Deposits(int(o.semente), float(o.terra), int(o.placas), float(o.relevo),
-		FileAccess.get_file_as_bytes(folder.path_join(Maps.HEIGHT_FILE)), maps[0], maps[1], maps[2], maps[3], maps[4], maps[5], int(o.gerador) >= 5)
+		FileAccess.get_file_as_bytes(folder.path_join(Maps.HEIGHT_FILE)), maps[0], maps[1], maps[2], maps[3], maps[4], maps[5], maps[6], maps[7], maps[8], int(o.gerador) >= 5)
 	return [made, ""] if made is String else ["", "o gerador de jazidas falhou (veja o log)"]
 
 

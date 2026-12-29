@@ -105,6 +105,9 @@ public partial class Registry : RefCounted
         CityEconomyMigration,  // RegistryProduction.cs
         ChronicleMigration,  // RegistryChronicle.cs
         MineralsMigration,  // RegistryMinerals.cs
+        EconomyMigration,  // RegistryEconomy.cs
+        TradeMigration,  // RegistryTrade.cs
+        MoneyMigration,  // RegistryMoney.cs
     };
 
     WorldDb _db = new();

@@ -103,11 +103,12 @@ func _climate() -> void:
 	if rocks.size() < 10 or rocks.size() > 38:
 		return fail("rochas estranhas na terra: %d cores" % rocks.size())
 	ok("biomas e rochas nas cores da legenda")
-	# Jazidas: repetem, ficam em terra (só o petróleo vai à plataforma) e todo mineral tem de onde sair.
+	# Jazidas: repetem, ficam em terra (só o petróleo, os peixes e as pérolas vão ao mar) e todo mineral tem de onde sair.
 	if maker.CheckMinerals() != "":
 		return fail("minerais sem jazida ou fora do catálogo: " + maker.CheckMinerals())
 	var dig := func(seed_value: int):
-		return maker.Deposits(seed_value, 38.0, 20, 1.0, planet.height, sky.koppen, planet.flow, planet.water, geology["Vulcanismo.png"], geology["Provincias geologicas.png"], geology["Bedrock.png"], true)
+		return maker.Deposits(seed_value, 38.0, 20, 1.0, planet.height, sky.koppen, planet.flow, planet.water, geology["Vulcanismo.png"], geology["Provincias geologicas.png"], geology["Bedrock.png"],
+			geology["Soil Richness.png"], geology["Soil Depth.png"], geology["Soil Permeability.png"], true)
 	var first = dig.call(7)
 	if not first is String or first != dig.call(7) or first == dig.call(8):
 		return fail("a semente deveria decidir as jazidas")
@@ -117,6 +118,6 @@ func _climate() -> void:
 	for d in deposits:
 		var x := clampi(int((d.lon + 180.0) / 360.0 * W), 0, W - 1)
 		var y := clampi(int((90.0 - d.lat) / 180.0 * H), 0, H - 1)
-		if d.minerais.is_empty() or (d.tipo != "petroleo" and planet.height.decode_float(4 * (y * W + x)) < 0.0):
+		if d.minerais.is_empty() or (not d.mar and planet.height.decode_float(4 * (y * W + x)) < 0.0):
 			return fail("jazida vazia ou no mar: %s" % d)
 	ok("jazidas em terra, com minerais e decididas pela semente")

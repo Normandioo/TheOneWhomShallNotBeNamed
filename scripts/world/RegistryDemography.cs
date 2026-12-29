@@ -7,20 +7,18 @@ using Godot.Collections;
 
 namespace Evron;
 
-/// Demografia (E4, primeiro módulo de simulação). A cada mês do calendário, cada cidade com população em número cresce ou encolhe:
-///   nascimentos = P · natalidade/12; mortes = P · mortalidade/12;
-///   aglomeração = P · (natalidade − mortalidade)/12 · P/teto (o crescimento para no teto e vira queda acima dele);
-///   fome = P · mortalidade por fome/12 · a parte da comida que faltou (só com um bem de comida escolhido e a cidade com povoado).
-///   teto = densidade × fator do bioma no ponto da cidade × área do círculo de alcance.
-/// A parte fracionária de cada número vira 0 ou 1 pessoa por um sorteio da semente (semente do mundo + mês + cidade): o mesmo mundo, a
-/// mesma versão do modelo e a mesma semente repetem os mesmos números; vilas pequenas não ficam paradas por arredondamento.
-/// O resultado do mês vira uma estimativa exata da cidade (fonte "demografia") no fim do mês. Uma estimativa do autor dentro do mês é
-/// FIXAÇÃO: prevalece, o modelo só registra o que teria dado. Cada mês fica registrado com a explicação de cada cidade.
-/// Desatualizado: um resultado cujo ponto de partida mudou depois (o autor mudou uma estimativa antes dele) ou que tem agora uma
-/// fixação no mês. Recalcular apaga do mês em diante o que o modelo gerou (estimativas e consumo de comida) e refaz.
+/// A população no mês (a quarta parte de RunWorldMonth, em RegistryEconomy.cs). Cada cidade com população em número cresce ou encolhe:
+///   nascimentos = P · natalidade/12 · a parte da comida que houve; mortes = P · mortalidade/12;
+///   fome = P · mortalidade por fome/12 · a parte da comida que faltou.
+/// Não há teto: quem limita a cidade é a comida da terra. A parte fracionária de cada número vira 0 ou 1 pessoa por um sorteio da semente
+/// (semente do mundo + mês + cidade): o mesmo mundo, a mesma versão e a mesma semente repetem os mesmos números; vilas pequenas não ficam
+/// paradas por arredondamento. O resultado do mês vira uma estimativa exata da cidade (fonte "demografia") no fim do mês. Uma estimativa do
+/// autor dentro do mês é FIXAÇÃO: prevalece, o modelo só registra o que teria dado.
+/// Desatualizado: um resultado cujo ponto de partida mudou depois (o autor mudou uma estimativa antes dele) ou que tem agora uma fixação no
+/// mês. Recalcular (ResetWorld) apaga do mês em diante o que o modelo gerou, produção e população, e refaz.
 public partial class Registry
 {
-    public const string DemographyModel = "demografia-1";
+    public const string DemographyModel = "demografia-2";
     public const string DemographySource = "demografia";
 
     const string DemographyMigration = """
@@ -56,10 +54,18 @@ public partial class Registry
         ("natalidade", "Natalidade", 38, "‰ ao ano"),
         ("mortalidade", "Mortalidade", 32, "‰ ao ano"),
         ("densidade", "Densidade que a terra sustenta", 20, "pessoas por km²"),
-        ("alcance_km", "Alcance da cidade (raio do campo que a alimenta)", 30, "km"),
-        ("comida_bem", "Produto que serve de comida (0 = sem comida no cálculo)", 0, "id do produto"),
-        ("comida_por_pessoa", "Comida por pessoa", 1, "unidades do produto ao ano"),
+        ("rende", "Quantas pessoas um camponês alimenta com terra de sobra", 4, "pessoas"),
+        ("reserva_meses", "Comida que a cidade procura guardar", 6, "meses"),
+        ("extracao", "Gente nas minas quando a cidade não tem atividade econômica", 5, "% dos que trabalham"),
+        ("servicos", "Comerciantes e elite, se sobrar gente", 10, "% dos que trabalham"),
+        ("artesaos", "Artesãos, se sobrar gente", 15, "% dos que trabalham"),
+        ("comercio_km", "Até onde uma cidade leva comida para vender (0 = sem comércio)", 1500, "km"),
+        ("carga", "Quanto um comerciante leva por mês até perto (longe, menos)", 100, "rações"),
+        ("preco_comida", "Quanto custa a comida de uma pessoa por um mês (0 = vender não gera moeda)", 1, "moedas"),
+        ("comida_bem", "Produto que também serve de comida, quando falta (0 = nenhum)", 0, "id do produto"),
+        ("comida_por_pessoa", "Quanto dele uma pessoa come", 1, "unidades do produto ao ano"),
         ("fome", "Mortalidade por fome (com toda a comida faltando)", 300, "‰ ao ano"),
+        ("agua", "Fator: mar e lagos (pesca)", 0.1, "×"),
         ("bioma.0", "Fator: sem bioma", 1, "×"),
         ("bioma.1", "Fator: Deserto / rochoso", 0.1, "×"),
         ("bioma.2", "Fator: Tundra", 0.1, "×"),
@@ -101,89 +107,90 @@ public partial class Registry
     /// Algum mês da demografia já foi calculado até este instante (inclusive)?
     public bool DemographyMonthDone(long monthEnd) => _db.Scalar("select 1 from demography_run where month_end = @0", monthEnd) != null;
 
-    /// Calcula o mês [start, end) de todas as cidades com população em número. biomes: a camada "bioma" (null = fator "sem bioma").
-    /// {ran: false} se o mês já foi feito; senão {ran: true, cities: quantas}.
-    public Dictionary RunDemography(long start, long end, long seed, Territory? biomes)
+    /// O consumo e a população do mês [start, end), depois da produção `run`. Grava a colheita, o que se comeu, a gente por ocupação e o registro.
+    double[] LiveMonth(long start, long end, long seed, long run, List<CityPlan> cities, List<Shipment> sent, List<Work> works)
     {
-        if (end <= start) throw new ArgumentException("o mês termina antes de começar");
-        if (DemographyMonthDone(end)) return new Dictionary { ["ran"] = false };
         double months = (end - start) / (365.0 * 86400.0 / 12.0);  // a fração de ano do mês, em doze avos
-        double birth = DemographyParam("natalidade") / 1000.0, death = DemographyParam("mortalidade") / 1000.0;
-        double density = DemographyParam("densidade"), reach = DemographyParam("alcance_km");
-        long food = (long)DemographyParam("comida_bem");
-        double perPerson = DemographyParam("comida_por_pessoa"), famineRate = DemographyParam("fome") / 1000.0;
-        double area = Math.PI * reach * reach;
-        string foodName = food > 0 ? Str(_db.Scalar("select name from resource_type where id = @0", food)) : "";
-
-        var cities = _db.Rows("""
-            select p.id, p.name, p.lat, p.lon, x.subject_id, x.low,
-                   (select s.id from settlement s where s.place_id = p.id and (exists (select 1 from activity a where a.settlement_id = s.id)
-                       or exists (select 1 from stock_movement m where m.settlement_id = s.id)))
-            from place p join population_estimate x on x.id = (
-                select y.id from population_estimate y where y.place_id = p.id and y.t <= @0 and y.level is null and y.low = y.high
-                order by y.t desc, y.id desc limit 1)
-            where p.kind = 'assentamento' order by p.id
-            """, start);
-        return _db.Tx(() =>
+        double birth = DemographyParam("natalidade") / 1000.0, death = DemographyParam("mortalidade") / 1000.0, famineRate = DemographyParam("fome") / 1000.0;
+        double yields = DemographyParam("rende"), crafts = DemographyParam("artesaos") / 100;
+        long extra = (long)DemographyParam("comida_bem");
+        double extraPerPerson = DemographyParam("comida_por_pessoa") / 12;
+        var later = LaterMoves(end);
+        double Balance(long settlement, long good) => Math.Max(0, StockOf(settlement, good) - later.GetValueOrDefault((settlement, good)));
+        void Move(long settlement, long good, double qty)
         {
-            long run = _db.Insert("insert into demography_run(month_start, month_end, model, seed) values (@0, @1, @2, @3)", start, end, DemographyModel, seed);
-            foreach (var c in cities)
+            if (Math.Abs(qty) > Eps)
+                _db.Run("insert into stock_movement(settlement_id, good_id, t, qty, reason, run_id, note) values (@0, @1, @2, @3, @4, @5, @6)",
+                    settlement, good, end, qty, qty > 0 ? "producao" : "consumo", run, DemographySource);
+        }
+        var busy = works.ToLookup(w => w.Settlement);
+        long life = _db.Insert("insert into demography_run(month_start, month_end, model, seed) values (@0, @1, @2, @3)", start, end, DemographyModel, seed);
+        var crop = cities.Select(c => Harvest(c.Farmers, yields, c.LandMax)).ToArray();
+        var barn = cities.Select(c => Balance(c.Settlement, Food)).ToArray();
+        TrimTrade(sent, cities, crop, barn);
+        var traded = new double[cities.Count];
+        foreach (var s in sent) { traded[s.From] -= s.Qty; traded[s.To] += s.Qty; }
+        var sold = SettleTrade(run, end, sent, cities, busy, yields, Balance);
+        for (int city = 0; city < cities.Count; city++)
+        {
+            var c = cities[city];
+            double p0 = c.People, need = p0;
+            double made = crop[city], stock = barn[city] + traded[city];
+            double eaten = Math.Min(need, stock + made);
+            Move(c.Settlement, Food, made + traded[city] - eaten);  // uma linha só; a colheita e o consumo ficam em city_month, e as trocas em trade
+            stock += made - eaten;
+            if (extra > 0 && extraPerPerson > 0 && need - eaten > Eps)
             {
-                long place = Convert.ToInt64(c[0]), subject = Convert.ToInt64(c[4]);
-                double p0 = Convert.ToDouble(c[5]);
-                int biome = 0;
-                if (biomes != null)
-                {
-                    biome = biomes.OwnerAt(EvronGeo.Dir(Convert.ToDouble(c[2]), Convert.ToDouble(c[3])));
-                    if (biome < 0 || biome > 12) biome = 0;
-                }
-                double factor = DemographyParam($"bioma.{biome}");
-                double cap = density * factor * area;
-                var rng = new SeedRandom(seed, end, place);
-                double births = Whole(p0 * birth / 12 * months, rng);
-                double deaths = Whole(p0 * death / 12 * months, rng);
-                double crowding = cap > 0 ? Whole(Math.Max(0, p0 * (birth - death) / 12 * months * p0 / cap), rng) : Whole(p0 * birth / 12 * months, rng);
-                double famine = 0, missing = 0;
-                string foodNote = "";
-                if (food > 0 && c[6] is object sid)
-                {
-                    double need = p0 * perPerson / 12 * months;
-                    double have = Math.Max(0, Convert.ToDouble(_db.Scalar("select coalesce(sum(qty), 0) from stock_movement where settlement_id = @0 and good_id = @1 and t <= @2", sid, food, end)));
-                    double eaten = Math.Min(need, have);
-                    missing = need > 0 ? 1 - eaten / need : 0;
-                    if (eaten > Eps)
-                        _db.Run("insert into stock_movement(settlement_id, good_id, t, qty, reason, note) values (@0, @1, @2, @3, 'consumo', @4)",
-                                sid, food, end, -eaten, DemographySource);
-                    famine = Whole(p0 * famineRate / 12 * months * missing, rng);
-                    foodNote = $"; comeu {People(eaten)} de {People(need)} de {foodName}" + (missing > 0 ? $" (faltou {Math.Round(missing * 100)}%)" : "");
-                }
-                else if (food > 0) foodNote = "; sem economia: a comida não entra";
-                double after = Math.Max(0, p0 + births - deaths - crowding - famine);
-                string note = $"Nascimentos {People(births)} ({People(birth * 1000)}‰/ano), mortes {People(deaths)} ({People(death * 1000)}‰/ano), " +
-                              $"aglomeração {People(crowding)} (teto {People(Math.Round(cap))}: {People(density)}/km² × bioma ×{People(factor)} × {People(Math.Round(area))} km²), " +
-                              $"fome {People(famine)}{foodNote}.";
-                var fixedRow = _db.Rows("""
-                    select low from population_estimate where place_id = @0 and t > @1 and t <= @2 and level is null and low = high
-                    and coalesce(source, '') <> @3 order by t desc, id desc limit 1
-                    """, place, start, end, DemographySource);
-                string status = "calculado";
-                double value = after;
-                if (fixedRow.Count > 0)
-                {
-                    status = "fixado";
-                    value = Convert.ToDouble(fixedRow[0][0]);
-                    note += $" O autor fixou {People(value)}; o modelo daria {People(after)}.";
-                }
-                else
-                    _db.Run("insert into population_estimate(subject_id, place_id, t, low, high, certainty, source) values (@0, @1, @2, @3, @3, 'media', @4)",
-                            subject, place, end, after, DemographySource);
-                _db.Run("""
-                    insert into demography_result(run_id, place_id, subject_id, before, births, deaths, crowding, famine, after, capacity, status, note)
-                    values (@0, @1, @2, @3, @4, @5, @6, @7, @8, @9, @10, @11)
-                    """, run, place, subject, p0, births, deaths, crowding, famine, value, cap, status, note);
+                double used = Math.Min((need - eaten) * extraPerPerson, Balance(c.Settlement, extra));
+                Move(c.Settlement, extra, -used);
+                eaten += used / extraPerPerson;
             }
-            return new Dictionary { ["ran"] = true, ["cities"] = cities.Count };
-        });
+            double missing = need > Eps ? Math.Max(0, 1 - eaten / need) : 0;
+            var rng = new SeedRandom(seed, end, c.Place);
+            double births = Whole(p0 * birth / 12 * months * (1 - missing), rng);
+            double deaths = Whole(p0 * death / 12 * months, rng);
+            double famine = Whole(p0 * famineRate / 12 * months * missing, rng);
+            double after = Math.Max(0, p0 + births - deaths - famine), value = after;
+            string note = "", status = "calculado";
+            var fixedRow = _db.Rows("""
+                select low from population_estimate where place_id = @0 and t > @1 and t <= @2 and level is null and low = high
+                and coalesce(source, '') <> @3 order by t desc, id desc limit 1
+                """, c.Place, start, end, DemographySource);
+            if (fixedRow.Count > 0)
+            {
+                status = "fixado";
+                value = Convert.ToDouble(fixedRow[0][0]);
+                note = $" O autor fixou {People(value)}; o modelo daria {People(after)}.";
+            }
+            else
+                _db.Run("insert into population_estimate(subject_id, place_id, t, low, high, certainty, source) values (@0, @1, @2, @3, @3, 'media', @4)",
+                        c.Subject, c.Place, end, after, DemographySource);
+            _db.Run("""
+                insert into demography_result(run_id, place_id, subject_id, before, births, deaths, crowding, famine, after, capacity, status, note)
+                values (@0, @1, @2, @3, @4, @5, 0, @6, @7, @8, @9, @10)
+                """, life, c.Place, c.Subject, p0, births, deaths, famine, value, Math.Round(Sustained(p0 > 0 ? c.Workers / p0 : 0, yields, c.LandMax)), status, note);
+
+            long rural = c.Farmers, miners = 0, artisans = 0;
+            foreach (var w in busy[c.Settlement])
+                if (w.Category == "manufatura") artisans += (long)w.People;
+                else if (w.Category is "vegetal" or "animal") rural += (long)w.People;
+                else miners += (long)w.People;
+            long idle = Math.Max(0, c.Workers - rural - miners - artisans - c.Services);
+            long crafted = Math.Min(idle, Math.Max(0, (long)Math.Round(c.Workers * crafts) - artisans));
+            artisans += crafted;
+            idle -= crafted;
+            long elite = c.Services / 3;
+            _db.Run("insert into city_month values (@0, @1, @2, @3, @4, @5, @6, @7, @8)", life, c.Place, c.Workers, c.Farmers, idle, made, eaten, need, stock);
+            // Quem não trabalha (crianças, velhos) conta com a ocupação da família.
+            var jobs = new (string Name, long Workers)[]
+                { ("campones", rural), ("mineiro", miners), ("artesao", artisans), ("comerciante", c.Services - elite), ("elite", elite), ("sem_trabalho", idle) };
+            double all = jobs.Sum(j => j.Workers);
+            if (all == 0) { jobs = [("sem_trabalho", 1)]; all = 1; }
+            var people = Split((long)Math.Round(value), jobs.Select(j => j.Workers / all).ToList());
+            for (int i = 0; i < jobs.Length; i++)
+                if (people[i] > 0) _db.Run("insert into population_group(run_id, place_id, occupation, people) values (@0, @1, @2, @3)", life, c.Place, jobs[i].Name, people[i]);
+        }
+        return sold;
     }
 
     // A parte inteira, mais 1 com a probabilidade da fração (sorteio da semente).
@@ -216,29 +223,57 @@ public partial class Registry
 
     /// Os meses calculados de uma cidade, do mais recente: {month_start, month_end, before, births, deaths, crowding, famine, after,
     /// capacity, status, note, model, seed, stale (texto: por que está desatualizado; "" = em dia)}.
-    public Array<Dictionary> DemographyHistory(long placeId) => new(_db.Rows("""
-            select r.month_start, r.month_end, x.before, x.births, x.deaths, x.crowding, x.famine, x.after, x.capacity, x.status, x.note, r.model, r.seed
-            from demography_result x join demography_run r on r.id = x.run_id where x.place_id = @0 order by r.month_end desc
-            """, placeId).Select(r => new Dictionary
+    public Array<Dictionary> DemographyHistory(long placeId) => History(placeId, Forever, -1);
+
+    /// O último mês calculado até t, como em DemographyHistory ({} = nenhum).
+    public Dictionary DemographyLast(long placeId, long t) => History(placeId, t, 1).FirstOrDefault() ?? new Dictionary();
+
+    Array<Dictionary> History(long placeId, long until, int limit)
+    {
+        var known = Estimates(placeId)[placeId].ToList();
+        return new(_db.Rows("""
+            select r.month_start, r.month_end, x.before, x.births, x.deaths, x.crowding, x.famine, x.after, x.capacity, x.status, x.note, r.model, r.seed,
+                   m.food_made, m.food_eaten, m.food_need, m.food_stock, m.farmers
+            from demography_result x join demography_run r on r.id = x.run_id left join city_month m on m.run_id = x.run_id and m.place_id = x.place_id where x.place_id = @0 and r.month_end <= @1 order by r.month_end desc limit @2
+            """, placeId, until, limit).Select(r => new Dictionary
         {
             ["month_start"] = Convert.ToInt64(r[0]), ["month_end"] = Convert.ToInt64(r[1]), ["before"] = Convert.ToDouble(r[2]),
             ["births"] = Convert.ToDouble(r[3]), ["deaths"] = Convert.ToDouble(r[4]), ["crowding"] = Convert.ToDouble(r[5]),
             ["famine"] = Convert.ToDouble(r[6]), ["after"] = Convert.ToDouble(r[7]), ["capacity"] = Convert.ToDouble(r[8]),
-            ["status"] = Str(r[9]), ["note"] = Str(r[10]), ["model"] = Str(r[11]), ["seed"] = Convert.ToInt64(r[12]),
-            ["stale"] = StaleReason(placeId, Convert.ToInt64(r[0]), Convert.ToInt64(r[1]), Convert.ToDouble(r[2]), Str(r[9])),
+            ["status"] = Str(r[9]), ["note"] = r[13] == null ? Str(r[10]) : Explain(r), ["model"] = Str(r[11]), ["seed"] = Convert.ToInt64(r[12]),
+            // um mês do sistema antigo não se recalcula
+            ["stale"] = Str(r[11]) == DemographyModel ? StaleReason(known, Convert.ToInt64(r[0]), Convert.ToInt64(r[1]), Convert.ToDouble(r[2]), Str(r[9])) : "",
         }));
+    }
 
-    string StaleReason(long place, long start, long end, double before, string status)
+    // A conta do mês por extenso, dos números gravados (as colunas de DemographyHistory).
+    static string Explain(object?[] r)
     {
-        var now = _db.Scalar("""
-            select low from population_estimate where place_id = @0 and t <= @1 and level is null and low = high order by t desc, id desc limit 1
-            """, place, start);
-        if (now == null || Math.Abs(Convert.ToDouble(now) - before) > 1e-6)
-            return $"o ponto de partida mudou: era {People(before)}, agora é " + (now == null ? "nenhum" : People(Convert.ToDouble(now)));
-        if (status == "calculado" && _db.Scalar("""
-                select 1 from population_estimate where place_id = @0 and t > @1 and t <= @2 and level is null and low = high and coalesce(source, '') <> @3
-                """, place, start, end, DemographySource) != null)
-            return "o autor fixou um valor neste mês depois do cálculo";
+        string N(int i) => People(Math.Round(Convert.ToDouble(r[i])));
+        return $"Nascimentos {N(3)}, mortes {N(4)}, fome {N(6)}. {N(17)} camponeses colheram {N(13)} rações; a cidade comeu {N(14)} de {N(15)} e guarda {N(16)}. " +
+               $"A terra em volta sustenta {N(8)} pessoas.{Str(r[10])}";
+    }
+
+    /// Os números exatos de população de cada cidade (place 0 = todas), do mais antigo.
+    ILookup<long, (long T, double People, bool Author)> Estimates(long place) => _db.Rows("""
+        select place_id, t, low, coalesce(source, '') <> @1 from population_estimate
+        where (@0 = 0 or place_id = @0) and level is null and low = high order by place_id, t, id
+        """, place, DemographySource).ToLookup(r => Convert.ToInt64(r[0]), r => (Convert.ToInt64(r[1]), Convert.ToDouble(r[2]), Convert.ToInt64(r[3]) == 1));
+
+    /// known: os números da cidade, do mais antigo (Estimates).
+    static string StaleReason(List<(long T, double People, bool Author)> known, long start, long end, double before, string status)
+    {
+        int low = 0, high = known.Count;  // o primeiro depois de start
+        while (low < high)
+        {
+            int mid = (low + high) / 2;
+            if (known[mid].T <= start) low = mid + 1; else high = mid;
+        }
+        if (low == 0 || Math.Abs(known[low - 1].People - before) > 1e-6)
+            return $"o ponto de partida mudou: era {People(before)}, agora é " + (low == 0 ? "nenhum" : People(known[low - 1].People));
+        if (status == "calculado")
+            for (int i = low; i < known.Count && known[i].T <= end; i++)
+                if (known[i].Author) return "o autor fixou um valor neste mês depois do cálculo";
         return "";
     }
 
@@ -246,29 +281,22 @@ public partial class Registry
     public Array<Dictionary> DemographyStale()
     {
         var list = new Array<Dictionary>();
-        foreach (var p in _db.Rows("select distinct x.place_id, p.name from demography_result x join place p on p.id = x.place_id order by p.name"))
+        var estimates = Estimates(0);
+        foreach (var months in _db.Rows("""
+            select x.place_id, p.name, r.month_start, r.month_end, x.before, x.status
+            from demography_result x join demography_run r on r.id = x.run_id join place p on p.id = x.place_id
+            where r.model = @0 order by p.name, p.id, r.month_end
+            """, DemographyModel).GroupBy(r => Convert.ToInt64(r[0])))
         {
-            long place = Convert.ToInt64(p[0]);
-            var first = Enumerable.Reverse(DemographyHistory(place)).FirstOrDefault(h => (string)h["stale"] != "");
-            if (first != null)
-                list.Add(new Dictionary { ["place_id"] = place, ["name"] = Str(p[1]), ["month_start"] = first["month_start"],
-                                          ["month_end"] = first["month_end"], ["why"] = first["stale"] });
+            var known = estimates[months.Key].ToList();
+            foreach (var r in months)
+            {
+                string why = StaleReason(known, Convert.ToInt64(r[2]), Convert.ToInt64(r[3]), Convert.ToDouble(r[4]), Str(r[5]));
+                if (why == "") continue;
+                list.Add(new Dictionary { ["place_id"] = months.Key, ["name"] = Str(r[1]), ["month_start"] = Convert.ToInt64(r[2]), ["month_end"] = Convert.ToInt64(r[3]), ["why"] = why });
+                break;
+            }
         }
         return list;
     }
-
-    /// Apaga o que a demografia fez nos meses que terminam depois de `from`: os registros, as estimativas geradas e o consumo de comida.
-    /// Quem chama refaz os meses (o calendário é do GDScript). As estimativas do autor ficam. Devolve quantos meses foram apagados.
-    public long ResetDemography(long from) => _db.Tx(() =>
-    {
-        _db.Run("delete from demography_result where run_id in (select id from demography_run where month_end > @0)", from);
-        long n = _db.Run("delete from demography_run where month_end > @0", from);
-        _db.Run("delete from population_estimate where source = @0 and t > @1 and id not in (select denominator_id from distribution where denominator_id is not null)",
-                DemographySource, from);
-        _db.Run("delete from stock_movement where note = @0 and reason = 'consumo' and t > @1", DemographySource, from);
-        return n;
-    });
-
-    /// O primeiro mês calculado (o começo dele), ou Forever se nenhum.
-    public long DemographyFirstMonth() => _db.Scalar("select min(month_start) from demography_run") is long o ? o : Forever;
 }

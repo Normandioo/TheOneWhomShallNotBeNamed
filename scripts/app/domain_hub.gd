@@ -13,6 +13,7 @@ signal sheet_loaded(sheet: Dictionary, geo: Dictionary)  # a ficha do selecionad
 signal selection_cleared                                   # não há mais cadastro selecionado
 
 const UiKit = preload("res://scripts/ui/ui_kit.gd")
+const MoneyCard = preload("res://scripts/ui/money_card.gd")
 const CommandStack = preload("res://scripts/edit/command_stack.gd")
 const Calendar = preload("res://scripts/world/calendar.gd")
 const LocalCalendar = preload("res://scripts/world/local_calendar.gd")
@@ -104,6 +105,12 @@ func setup(db_path: String, search_panel, sheet_panel, calendar_panel = null) ->
 	sheet.level_named.connect(func(country: int, level: int, level_name: String) -> void:
 		record("Renomear nível", func(): return registry.SetLevelName(country, level, level_name))
 		_reload())
+	sheet.currencies = func() -> Array: return registry.Currencies()
+	sheet.money_policy_set.connect(func(mode: String, currency: int, new_name: String, tax: float, share: float, for_world: bool) -> void:
+		var country := 0 if for_world else _current
+		record("Mudar a moeda" + (" do mundo" if for_world else ""), func(): registry.SetMoneyPolicy(country, mode, currency, new_name, tax, share, shown_t))
+		_reload())
+	sheet.treasury_adjusted.connect(_on_treasury_adjusted)
 	sheet.open_entity.connect(open)
 	sheet.duplicate_requested.connect(func(copy_links: bool) -> void:
 		var source := _current
@@ -854,6 +861,22 @@ func _on_estimate_added(place_id: int, low: String, high: String, level: String,
 	else:
 		record("Acrescentar estimativa", func(): return registry.AddEstimate(_current, place_id, shown_t, lo, hi, certainty, ""))
 		_reload()
+
+
+func _on_treasury_adjusted(currency: int, amount: String, direction: float, note: String) -> void:
+	var qty := parse_number(amount)
+	if is_nan(qty) or qty <= 0.0:
+		sheet.money_card.show_message("Informe uma quantia maior que zero.")
+		return
+	var have := 0.0
+	for p in registry.CountryMoney(_current, shown_t).purses:
+		if int(p.currency_id) == currency:
+			have = p.treasury
+	if direction < 0.0 and qty > have:
+		sheet.money_card.show_message("O cofre do país tem só %s." % MoneyCard._money(have))
+		return
+	record("Mudar o cofre", func(): registry.AdjustTreasury(_current, currency, qty * direction, shown_t, note))
+	_reload()
 
 
 ## data: o que o CalendarPanel manda (name, era_name, era_abbr, year, month, day, first, direction, day_hour, months).

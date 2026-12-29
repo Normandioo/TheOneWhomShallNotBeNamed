@@ -81,6 +81,14 @@ func select_id(id: int) -> void:
 	_silent = false
 
 
+## Troca o título de uma coluna.
+func set_title(key: String, title: String) -> void:
+	for c in _columns:
+		if c.key == key:
+			c.title = title
+	_show_titles()
+
+
 ## Os ids na ordem da tela.
 func ids() -> Array:
 	return _items.keys()

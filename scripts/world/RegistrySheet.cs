@@ -346,7 +346,8 @@ public partial class Registry
                                 ["names"] = names, ["tags"] = Tags(id), ["fields"] = fields, ["links"] = links,
                                 ["calendars"] = CalendarsOf(id, t), ["presences"] = PresencesOf(id, t), ["estimates"] = EstimatesOf(id, t), ["population"] = PopulationOf(id, t),
                                 ["compositions"] = CompositionsOf(id, t),
-                                ["diplomacy"] = kind == "pais" ? Diplomacy(id, t) : new Array<Dictionary>() };  // RegistryChronicle.cs
+                                ["diplomacy"] = kind == "pais" ? Diplomacy(id, t) : new Array<Dictionary>(),  // RegistryChronicle.cs
+                                ["money"] = kind == "pais" ? CountryMoney(id, t) : new Dictionary() };  // RegistryMoney.cs
     }
 
     /// Tipos de vínculo que uma ficha desse tipo pode criar como origem: code, label e dst_kind ("" = qualquer).

@@ -73,6 +73,8 @@ var results_box: VBoxContainer   # o resultado de cada atividade no último mês
 var stock_title: Label
 var stock: VBoxContainer
 var empty_stock: Label
+var trade: VBoxContainer         # as trocas do mês da cidade aberta (e, na lista, o que são as linhas do mapa)
+var trade_hint: Label
 var stock_good: OptionButton
 var stock_qty: LineEdit
 var stock_note: LineEdit
@@ -195,6 +197,7 @@ func _build_list(box: VBoxContainer) -> void:
 	list_search = _edit(list_box, "Buscar cidade")
 	list_search.right_icon = UiIcons.get_icon("search", 16)
 	list_search.text_changed.connect(func(_t: String) -> void: _show_rows())
+	trade_hint = _note(list_box, "As linhas no mapa são a comida que uma cidade vendeu para outra no mês; a seta aponta quem comprou.")
 	settlements = _column(list_box)
 	empty_list = _note(list_box, "")
 	list_box.add_child(HSeparator.new())
@@ -379,6 +382,7 @@ func _build_place(box: VBoxContainer) -> void:
 	stock_title.modulate.a = 0.7
 	empty_stock = _note(place_box, "O estoque está vazio.")
 	stock = _column(place_box)
+	trade = _column(place_box)
 	stock.add_theme_constant_override("separation", 0)
 	var move := _fold(place_box, "± Pôr ou tirar do estoque")
 	_note(move, "Fica no histórico da cidade. Para corrigir, faça o contrário.").modulate = Color(1, 1, 1, 0.7)
@@ -483,6 +487,25 @@ func show_place(s: Dictionary, acts: Array, items: Array, date := "") -> void:
 		var line := _label(stock, "%s: %s%s" % [item.name, _number(item.qty), " " + item.unit if item.unit != "" else ""])
 		line.add_theme_font_size_override("font_size", 14)
 	empty_stock.visible = items.is_empty()
+
+
+## routes: Registry.TradeRoutes (as da cidade aberta, ou as maiores do mundo na lista).
+func show_trade(routes: Array, settlement: int) -> void:
+	trade_hint.visible = not routes.is_empty()
+	for child in trade.get_children():
+		trade.remove_child(child)
+		child.queue_free()
+	if settlement == 0 or routes.is_empty():
+		return
+	_section(trade, "Trocas do mês")
+	for it in routes.slice(0, 12):
+		var sells: bool = int(it.from_id) == settlement
+		var text := ("Vendeu para %s comida para %s pessoas" if sells else "Comprou de %s comida para %s pessoas") % [it.to if sells else it.from, _number(roundf(it.food))]
+		if it.goods != "":
+			text += (" e recebeu %s" if sells else " e pagou com %s") % it.goods
+		_note(trade, text)
+	if routes.size() > 12:
+		_note(trade, "e mais %d trocas menores" % (routes.size() - 12))
 
 
 var _applied: Array = []  # SettlementProfiles do povoado aberto
@@ -718,8 +741,8 @@ func show_totals(rows: Array) -> void:
 
 func _build_demography(box: VBoxContainer) -> void:
 	demography_box = _column(box)
-	_note(demography_box, "A cada mês do calendário, cada cidade com população em número cresce ou encolhe: nascimentos, mortes, "
-		+ "aglomeração perto do teto (a terra em volta e o bioma) e fome, se faltar comida na cidade. Um número que você der na ficha "
+	_note(demography_box, "A cada mês do calendário, cada cidade com população em número cresce ou encolhe: nascimentos, mortes "
+		+ "e fome. Ela planta sozinha na terra em volta, e o bioma diz quanto dá: quando falta terra, falta comida. Um número que você der na ficha "
 		+ "prevalece sobre o do modelo.").modulate = Color(1, 1, 1, 0.7)
 	demography_stale = _note(demography_box, "")
 	demography_stale.add_theme_color_override("font_color", UiKit.WARN_INK)

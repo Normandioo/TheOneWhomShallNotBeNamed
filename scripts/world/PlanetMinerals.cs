@@ -40,12 +40,14 @@ public partial class PlanetGenerator
     private struct Site
     {
         public float Z, Flat, Arc, Collision, Old, Rift, Craton, Basin, BeltKm, RiftKm, CoastKm, VolcanoKm, Lat;
+        public float Rich, Depth, Perm;  // o solo, de 0 a 8 (só as lavouras de PlanetProduce.cs usam)
         public bool Land, Shelf, Flood, Island, Desert, Dry, Tropical, Lake, WestCoast, Ice;
+        public bool Rain, Savanna, Steppe, Med, WarmWet, MildWet, WetHills, Cold, Boreal, River;  // para PlanetProduce.cs
     }
 
     // Rate: jazidas por milhão de km² do ambiente cheio. Escolha de projeto: a Terra dá a ordem, não o número.
     private const float Plenty = 0.55f;  // com as rochas, perto de 4.500 ocorrências por planeta (os ids do banco são limitados)
-    private sealed record DepositType(string Code, string Name, float Rate, Func<Site, float> Fit, Func<Site, (string Code, float Chance)[]> Yields);
+    private sealed record DepositType(string Code, string Name, float Rate, Func<Site, float> Fit, Func<Site, (string Code, float Chance)[]> Yields, bool Sea = false);
 
     // O sorteio de cada tipo vem do lugar dele na lista: tipo novo entra no fim, senão os planetas mudam.
     private static readonly DepositType[] DepositTypes =
@@ -91,7 +93,7 @@ public partial class PlanetGenerator
             [("titanio", 0.9f), ("zirconio", 0.7f), ("terras_raras", 0.1f)]),
         new("fosforito", "Fosforito", 40f, s => s.WestCoast && MathF.Abs(s.Lat) < 40f && s.Z < 500f ? s.Flat : 0f, _ => [("fosfato", 1f)]),
         new("carvao", "Bacia de carvão", 5f, s => s.Basin, _ => [("carvao", 1f)]),
-        new("petroleo", "Bacia de petróleo e gás", 6f, s => s.Shelf ? 0.5f : s.Basin, _ => [("petroleo", 0.75f), ("gas", 0.7f)]),
+        new("petroleo", "Bacia de petróleo e gás", 6f, s => s.Shelf ? 0.5f : s.Basin, _ => [("petroleo", 0.75f), ("gas", 0.7f)], true),
         new("vulcanico", "Vulcânico recente", 22f, s => s.Island ? 0.8f : Near(s.VolcanoKm, 60f), _ =>
             [("enxofre", 0.6f), ("obsidiana", 0.4f), ("pedra_pomes", 0.45f)]),
         new("pedreira", "Pedreira", 2.5f, s => s.Flat * (s.Ice ? 0f : 1f), s =>
@@ -130,13 +132,15 @@ public partial class PlanetGenerator
         ["Bauxita"] = (16000, "Calor e chuva lavaram a rocha deste terreno plano até sobrar o alumínio."),
     };
 
-    public static string DepositReason(string name) => Reasons.TryGetValue(name, out var r) ? r.Why : "A rocha deste lugar traz estes minerais em pouca quantidade. Rochas assim há em toda parte.";
+    private static (float Km2, string Why)? Place(string name) => Reasons.TryGetValue(name, out var r) || ProduceReasons.TryGetValue(name, out r) ? r : null;
+
+    public static string DepositReason(string name) => Place(name) is var (_, why) ? why : "A rocha deste lugar traz estes minerais em pouca quantidade. Rochas assim há em toda parte.";
 
     /// A área de uma jazida em km², com dois algarismos: a típica do tipo, pelo porte e com uma variação própria do lugar
     /// (os minerais do mesmo lugar têm a mesma). Não é gravada: sai sempre igual destes dados.
     public static double DepositArea(string name, string size, double lat, double lon)
     {
-        double km2 = Reasons.TryGetValue(name, out var r) ? r.Km2 : 20000;
+        double km2 = Place(name)?.Km2 ?? 20000;
         km2 *= size switch { "pequena" => 0.4, "grande" => 2.5, "gigante" => 6, _ => 1 };
         km2 *= 0.75 + 0.6 * Math.Abs(Math.Sin(lat * 12.9898 + lon * 78.233));
         return double.Parse(km2.ToString("E1", System.Globalization.CultureInfo.InvariantCulture), System.Globalization.CultureInfo.InvariantCulture);
@@ -146,39 +150,41 @@ public partial class PlanetGenerator
 
     private static float Near(float km, float reach) => Smooth(1.5f - km / reach);
 
-    /// Todo mineral do catálogo sai de algum tipo de jazida, e todo mineral das jazidas está no catálogo. "" = tudo certo.
+    /// Todo recurso do catálogo sai de algum tipo de jazida, e todo mineral das jazidas está no catálogo. "" = tudo certo.
     public string CheckMinerals()
     {
-        var made = new HashSet<string> { "ouro", "estanho", "diamante" };
-        foreach (var type in DepositTypes)
+        var made = new HashSet<string> { "ouro", "estanho", "diamante", "arenito", "basalto", "cristal_azul" };
+        foreach (var type in DepositTypes.Concat(ProduceTypes))
             foreach (var (code, _) in type.Yields(new Site())) made.Add(code);
         foreach (var (_, yields) in OreRocks.Values.Append(Bauxite).Append(Laterite))
             foreach (var (code, _) in yields) made.Add(code);
-        var known = Minerals.Select(m => m.Code).ToHashSet();
-        return string.Join(", ", known.Except(made).Concat(made.Except(known)).Concat(DepositTypes.Append(Placer).Select(d => d.Name).Except(Reasons.Keys)));
+        var known = Minerals.Select(m => m.Code).Concat(Produce.Select(p => p.Code)).ToHashSet();
+        return string.Join(", ", known.Except(made).Concat(made.Except(known)).Concat(DepositTypes.Append(Placer).Concat(ProduceTypes).Concat([Crater, CrystalRain, StrayCrystal]).Select(d => d.Name).Where(d => Place(d) == null)));
     }
 
-    /// As jazidas do mundo, em JSON: [{tipo, nome, lat, lon, porte, tamanho, minerais}]. tamanho é relativo (1 = a mediana do tipo).
+    /// As jazidas do mundo, em JSON: [{tipo, nome, lat, lon, mar, porte, tamanho, minerais}]. tamanho é relativo (1 = a mediana do tipo).
+    /// Os recursos de PlanetProduce.cs vêm em lugares próprios, nunca misturados com os minerais.
     /// Os mapas são os do mundo gravado, em RGB8; landPercent, placas e relevo, os do mundo.json.
     public string Deposits(long seed, float landPercent, int plateCount, float relief, byte[] height, byte[] climate, byte[] flow, byte[] water,
-        byte[] volcanoes, byte[] provinces, byte[] bedrock, bool oldRanges)
+        byte[] volcanoes, byte[] provinces, byte[] bedrock, byte[] rich, byte[] depth, byte[] perm, bool oldRanges)
     {
         int n = height.Length / sizeof(float), w = (int)Math.Sqrt(n * 2);
-        if (new[] { climate, flow, water, volcanoes, provinces, bedrock }.Any(m => m.Length != 3 * n)) throw new ArgumentException("mapas de tamanhos diferentes");
+        if (new[] { climate, flow, water, volcanoes, provinces, bedrock, rich, depth, perm }.Any(m => m.Length != 3 * n)) throw new ArgumentException("mapas de tamanhos diferentes");
         var z = new float[n];
         Buffer.BlockCopy(height, 0, z, 0, height.Length);
         int block = Math.Max(1, w / 1024), gw = w / block;
-        var sites = Sites(seed, landPercent, plateCount, relief, z, w, climate, water, volcanoes, provinces, oldRanges, gw, block);
+        var sites = Sites(seed, landPercent, plateCount, relief, z, w, climate, flow, water, volcanoes, provinces, rich, depth, perm, oldRanges, gw, block);
 
         var found = new List<(DepositType Type, int Pixel, float Size, List<string> Goods)>();
-        for (int k = 0; k < DepositTypes.Length; k++)
+        for (int k = 0; k < DepositTypes.Length + ProduceTypes.Length; k++)
         {
-            var type = DepositTypes[k];
-            var rng = new Stream(seed, 100 + k);  // um sorteio por tipo: mexer num não muda os outros
+            int other = k - DepositTypes.Length;
+            var type = other < 0 ? DepositTypes[k] : ProduceTypes[other];
+            var rng = new Stream(seed, other < 0 ? 100 + k : 200 + other);  // um sorteio por tipo: mexer num não muda os outros
             var province = Noise(rng, 2.5f, 3);   // cinturões ricos e pobres neste tipo
             var sum = new double[sites.Length];
             double total = 0;
-            float Fit(int c) => (sites[c].Land || type.Code == "petroleo" && sites[c].Shelf) ? type.Fit(sites[c]) * (sites[c].Ice ? 0.15f : 1f) : 0f;
+            float Fit(int c) => (sites[c].Land || type.Sea && sites[c].Shelf) ? type.Fit(sites[c]) * (sites[c].Ice ? 0.15f : 1f) : 0f;
             for (int c = 0; c < sites.Length; c++)
             {
                 float fit = Fit(c);
@@ -210,11 +216,16 @@ public partial class PlanetGenerator
         }
         Placers(found, z, flow, w, new Stream(seed, 99));
         Outcrops(found, sites, z, bedrock, w, gw, block, new Stream(seed, 97));
+        // A própria rocha, como pedra de construção: um recurso à parte, no mesmo lugar do afloramento.
+        foreach (var (rock, good) in new[] { ("Arenito", "arenito"), ("Basalto", "basalto") })
+            found.AddRange(found.Where(d => d.Type.Code == "rocha" && d.Type.Name == rock).Select(d => (d.Type, d.Pixel, d.Size, new List<string> { good })).ToList());
+
+        Meteor(found, z, w, new Stream(seed, 300));
 
         return JsonSerializer.Serialize(found.Select(d => new
         {
             tipo = d.Type.Code, nome = d.Type.Name, lat = Math.Round(90.0 - (d.Pixel / w + 0.5) * 360.0 / w, 3), lon = Math.Round((d.Pixel % w + 0.5) * 360.0 / w - 180.0, 3),
-            porte = SizeNames[d.Size < 1f ? 0 : d.Size < 19f ? 1 : d.Size < 110f ? 2 : 3], tamanho = Math.Round(d.Size, 4), minerais = d.Goods,
+            mar = z[d.Pixel] < 0f, porte = SizeNames[d.Size < 1f ? 0 : d.Size < 19f ? 1 : d.Size < 110f ? 2 : 3], tamanho = Math.Round(d.Size, 4), minerais = d.Goods,
         }));
     }
 
@@ -336,8 +347,8 @@ public partial class PlanetGenerator
         }
     }
 
-    private static Site[] Sites(long seed, float landPercent, int plateCount, float relief, float[] z, int w, byte[] climate, byte[] water, byte[] volcanoes,
-        byte[] provinces, bool oldRanges, int gw, int block)
+    private static Site[] Sites(long seed, float landPercent, int plateCount, float relief, float[] z, int w, byte[] climate, byte[] flow, byte[] water, byte[] volcanoes,
+        byte[] provinces, byte[] rich, byte[] depth, byte[] perm, bool oldRanges, int gw, int block)
     {
         int gh = gw / 2, count = gw * gh;
         var t = Tectonics(seed, plateCount, relief, gw);  // é função da posição: a grade grossa dá os mesmos valores
@@ -350,6 +361,7 @@ public partial class PlanetGenerator
             ref var s = ref sites[c];
             float min = float.MaxValue, max = float.MinValue, sum = 0f;
             int dry = 0;
+            float soilRich = 0f, soilDepth = 0f, soilPerm = 0f;
             for (int dy = 0; dy < block; dy++)
                 for (int dx = 0; dx < block; dx++)
                 {
@@ -357,13 +369,21 @@ public partial class PlanetGenerator
                     min = MathF.Min(min, z[i]);
                     max = MathF.Max(max, z[i]);
                     sum += z[i];
-                    if (z[i] >= 0f) dry++;
+                    if (z[i] >= 0f)
+                    {
+                        dry++;
+                        soilRich += ViridisIndex(rich[3 * i + 1]);
+                        soilDepth += ViridisIndex(depth[3 * i + 1]);
+                        soilPerm += ViridisIndex(perm[3 * i + 1]);
+                    }
                     s.Lake |= z[i] >= 0f && !(water[3 * i] == water[3 * i + 1] && water[3 * i + 1] == water[3 * i + 2]);
+                    s.River |= z[i] >= 0f && flow[3 * i + 1] >= 175 && flow[3 * i] != flow[3 * i + 1];  // como em Placers
                     int v = Color(volcanoes, i);
                     volcano[c] |= v != 0x505050 && v != 0x1e1e1e;
                 }
             int mid = (c / gw * block + block / 2) * w + c % gw * block + block / 2, koppen = Color(climate, mid);
             s.Land = dry * 2 >= block * block;
+            if (dry > 0) (s.Rich, s.Depth, s.Perm) = (soilRich / dry, soilDepth / dry, soilPerm / dry);
             s.Z = sum / (block * block);
             s.Shelf = !s.Land && s.Z > -250f;
             s.Flat = Smooth(1.2f - (max - min) / 500f);
@@ -378,6 +398,15 @@ public partial class PlanetGenerator
             s.Dry = s.Desert || koppen is 0xf5a300 or 0xffdb63;
             s.Tropical = koppen is 0x0000ff or 0x0077ff or 0x46a9ff;
             s.Ice = koppen == 0x686868;
+            s.Rain = koppen is 0x0000ff or 0x0077ff;
+            s.Savanna = koppen == 0x46a9ff;
+            s.Steppe = s.Dry && !s.Desert;
+            s.Med = koppen is 0xffff00 or 0xc6c700;
+            s.WarmWet = koppen is 0xc6ff4e or 0x96ff96;
+            s.MildWet = koppen is 0x66ff33 or 0x63c764;
+            s.WetHills = koppen == 0x63c764;
+            s.Cold = koppen is 0xff00ff or 0xc601c7 or 0xaaafff or 0x5a78dc or 0x00ffff or 0x38c7ff;
+            s.Boreal = koppen is 0x33bf01 or 0x329633 or 0x963295 or 0x4c51b5 or 0x007e7e;
             sea[c] = !s.Land;
             belt[c] = MathF.Max(s.Arc, MathF.Max(s.Collision, s.Old)) > 0.35f;
             rift[c] = s.Rift > 0.35f;

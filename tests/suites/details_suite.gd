@@ -35,7 +35,7 @@ func run() -> void:
 	var lenha := _good("Lenha", "kg", "vegetal")
 	var carvao := _good("Carvão", "kg", "manufatura")
 	var forno := _good("Forno", "unidade", "manufatura")
-	if r.ResourceTypes("Sal")[0].category != "mineral" or r.DimensionOf("t") != "massa" or r.DimensionOf("pitada") != "outra" or r.Units().size() != 9:
+	if r.ResourceTypes("Sal")[0].category != "mineral" or r.DimensionOf("t") != "massa" or r.DimensionOf("pitada") != "outra" or r.Units().size() != 10:
 		return fail("categorias e unidades")
 	ok("categorias do catálogo e dimensão de cada unidade")
 
@@ -95,8 +95,8 @@ func run() -> void:
 	for s in shares:
 		total += s.reserve
 	if shares.size() < 2 or absf(total - 900.0) > 1e-6:
-		return fail("a divisão entre países soma a reserva toda: %s" % [shares])
-	ok("área sobre dois países: %d partes, a reserva não se duplica" % shares.size())
+		return fail("a divisão entre países soma o tamanho todo: %s" % [shares])
+	ok("área sobre dois países: %d partes, o tamanho não se duplica" % shares.size())
 
 	# Produção: um bem fabricado não pede nada do mapa.
 	var vila: int = r.CreateSettlement("Vila", 0.0, 10.1, 100)
@@ -123,11 +123,11 @@ func run() -> void:
 	var jul: int = Calendar.to_seconds(1, 7, 1)
 	r.RunMonth(jun, jul, terrain, {})  # renova 120 × 30 ÷ 365 antes, depois tira 300
 	var res: Dictionary = r.OccurrenceReserve(point)
-	if not _near(res.regrown, 120.0 * 30.0 / 365.0) or not _near(res.left, 1000.0 - res.extracted + res.regrown):
+	if not _near(res.regrown, 120.0 * 30.0 / 365.0) or res.wear >= 1.0:
 		return fail("renovação: %s" % [res])
 	r.SetOccurrenceDetails(point, NAN, NAN, "", NAN, "reposicao", ALWAYS, FOREVER)
-	if r.OccurrenceReserve(point).left != 1000.0:
-		return fail("reposta pelo autor: a reserva não acaba")
+	if r.OccurrenceReserve(point).wear != 1.0:
+		return fail("reposta pelo autor: a jazida não se gasta")
 	r.SetOccurrenceDetails(point, NAN, NAN, "", NAN, "bloqueada", ALWAYS, FOREVER)
 	var aug: int = Calendar.to_seconds(1, 8, 1)
 	r.RunMonth(jul, aug, terrain, {})

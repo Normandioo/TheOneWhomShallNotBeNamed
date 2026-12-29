@@ -237,6 +237,25 @@ func _test_minerals() -> String:
 	r.Open(path)
 	if r.ImportMinerals(deposits) == "" or r.Occurrences(0).size() != 4:
 		return "os minerais só entram uma vez: o que o autor apagou não volta"
+	# Um mundo que já tinha os minerais recebe só os outros recursos, também uma vez só.
+	var both: Array = JSON.parse_string(deposits) + [
+		{"tipo": "cereais", "nome": "Campo de cereais", "lat": 40.0, "lon": 5.0, "porte": "média", "tamanho": 1.0, "minerais": ["trigo", "cevada"]},
+		{"tipo": "vulcao", "nome": "Vulcão", "lat": 1.0, "lon": 5.0, "porte": "média", "tamanho": 1.0, "minerais": ["vulcao"]}]
+	r.BeginRecord()
+	if r.HasMinerals() or r.ImportMinerals(JSON.stringify(both)) != "" or not r.HasMinerals() or r.Occurrences(0).size() != 7:
+		return "só os recursos que faltavam entram: %d lugares" % r.Occurrences(0).size()
+	var late = r.EndRecord()
+	var wheat: Dictionary = r.ResourceTypes("Trigo")[0]
+	var place: Dictionary = r.Occurrences(int(wheat.id))[0]
+	if wheat.category != "vegetal" or wheat.group != "Agricultura" or not wheat.renewable or not is_nan(place.reserve) or place.area_km2 <= 0.0:
+		return "o trigo se renova e não tem quantidade: %s, %s" % [wheat, place]
+	if r.ResourceTypes("Vulcão")[0].group != "Formações naturais" or r.ResourceTypes("Vinho")[0].category != "manufatura" or int(r.ResourceTypes("Vinho")[0].count) != 0:
+		return "o vulcão é uma formação, e o vinho se fabrica, sem lugar no mapa"
+	if not r.ExplainOccurrence(int(place.id), null, {}).text.contains("trigo") or r.ImportMinerals(JSON.stringify(both)) == "":
+		return "o lugar diz por que está ali, e nada entra duas vezes"
+	late.Undo()
+	if r.Occurrences(0).size() != 4 or not r.ResourceTypes("Vinho").is_empty() or r.HasMinerals():
+		return "desfazer tira só os recursos novos"
 	r.Close()
 	return ""
 

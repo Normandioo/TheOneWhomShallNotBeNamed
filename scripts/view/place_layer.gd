@@ -31,6 +31,8 @@ var _labels: Array[Label3D] = []
 var _laid_out: Array = []    # a vista da última arrumação dos nomes
 var _material: StandardMaterial3D
 var _draft_node: MeshInstance3D
+var _route_node: MeshInstance3D
+var _routes: Array = []
 var _draft_labels: Array[Label3D] = []
 
 
@@ -48,6 +50,10 @@ func _init() -> void:
 	_draft_node.material_override = _material
 	_draft_node.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	add_child(_draft_node)
+	_route_node = MeshInstance3D.new()
+	_route_node.material_override = _material
+	_route_node.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	add_child(_route_node)
 
 
 func _process(_delta: float) -> void:
@@ -115,6 +121,38 @@ static func at(n: Vector3, r: float, height: float) -> Vector3:
 ## Redesenha o que estava na tela (depois de trocar globo e plano).
 func redraw() -> void:
 	show_items(_items)
+	show_routes(_routes)
+
+
+## As rotas de comércio (Registry.TradeRoutes): uma faixa de quem vende para quem compra, mais grossa quanto mais comida leva, com a seta no meio.
+func show_routes(routes: Array) -> void:
+	_routes = routes
+	var verts := PackedVector3Array()
+	var colors := PackedColorArray()
+	var most := 1.0
+	for it in routes:
+		most = maxf(most, it.food)
+	for it in routes:
+		var from := EvronGeo.dir(it.from_lat, it.from_lon)
+		var to := EvronGeo.dir(it.to_lat, it.to_lon)
+		var length := from.angle_to(to)
+		var width := minf(lerpf(0.0007, 0.0028, sqrt(it.food / most)), length * 0.04)
+		var color := Color(1.0, 0.78, 0.25, 0.85)
+		_ribbon(verts, colors, [from, to] as Array[Vector3], width, color, false)
+		var arrow := minf(width * 5.0, length * 0.2)
+		var middle := from.slerp(to, 0.5)
+		var ahead := from.slerp(to, 0.5 + arrow / length * 1.6)
+		var side := middle.cross(ahead).normalized() * arrow
+		var tip := [at(middle + side, radius, HEIGHT + 0.0002), at(middle - side, radius, HEIGHT + 0.0002), at(ahead, radius, HEIGHT + 0.0002)]
+		if not _wraps(tip[0], tip[2]) and not _wraps(tip[1], tip[2]):
+			verts.append_array(tip)
+			colors.append_array([color, color, color])
+	_route_node.mesh = _build_mesh(verts, colors)
+
+
+## No mapa plano, um trecho que cruza os 180° atravessaria a tela toda.
+func _wraps(a: Vector3, b: Vector3) -> bool:
+	return flat and absf(a.x - b.x) > PI * radius
 
 
 ## Redesenha tudo. items: o que Registry.MapItems devolve (place_id, place, lat, lon, radius_km, layer, role, entity).
@@ -191,6 +229,8 @@ func _ribbon(verts: PackedVector3Array, colors: PackedColorArray, dirs: Array[Ve
 		right.append(at(p - side * w, radius, HEIGHT))
 	for i in (m if closed else m - 1):
 		var j := (i + 1) % m
+		if _wraps(left[i], left[j]) or _wraps(right[i], right[j]) or _wraps(left[i], right[i]):
+			continue
 		verts.append_array([left[i], right[i], right[j], left[i], right[j], left[j]])
 		for _n in 6:
 			colors.append(color)

@@ -31,30 +31,36 @@ quebrar. "Vale agora" = implementado na etapa 1. "Reservado" = decidido, ainda s
   validade no tempo (existe de/até). Mudar a validade é uma mudança no mundo com data; mover no mapa é correção editorial.
 - Quem conhece (cadastro, período, estimativa própria) e direitos (controle, acesso, exploração, com período) são registros à parte,
   sem desfazer, sem efeito automático na produção.
-- A divisão de uma área entre países é uma consulta pelo território pintado: a ocorrência e a reserva continuam uma só.
-- Não preenchido, desconhecido e zero são estados diferentes. Quantidade desconhecida não é estoque infinito.
+- A divisão de uma área entre países é uma consulta pelo território pintado: a ocorrência e o tamanho dela continuam um só.
+- Não preenchido, desconhecido e zero são estados diferentes. Um lugar sem tamanho não produz.
 
-## Tempo e produção (vale agora; motor `producao-3`)
+## Tempo e produção (vale agora; motor `producao-4`)
 
 - Instantes = `int64` de segundos universais. A produção é um módulo do relógio: na meia-noite do dia 1 de cada mês, processa o
   mês que terminou. Consultar o passado não processa nada.
 - O mês processado fica em `production_run`, na mesma transação dos estoques. O relógio é salvo em outro arquivo: se ele voltar a
   um mês já feito, o mês não se repete (o banco pode ficar à frente do relógio, nunca atrás).
-- Estoque = soma de `stock_movement` (produção, consumo, intervenção), nunca negativo. Reserva restante = quantidade do autor menos
-  o extraído (as movimentações com `occurrence_id`).
+- Estoque = soma de `stock_movement` (produção, consumo, intervenção), nunca negativo. O que já saiu de uma jazida = a soma
+  das movimentações com `occurrence_id`, menos a renovação; nada mais é gravado, então refazer o passado devolve o rendimento.
 - Produção do mês = pessoas no bem × o que cada uma produz (não depende de quantos dias o mês tem). Fabricado sai em qualquer cidade;
-  bem da natureza precisa de uma ocorrência dele ao alcance. Renovável não pede quantidade e não gasta; não renovável pede e gasta.
-- Entre cidades, só a reserva é disputada: se pedirem mais que ela, cada um leva a parte
-  proporcional ao que pediu.
+  bem da natureza precisa de uma ocorrência dele ao alcance. Renovável não se gasta.
+- O que não se renova trabalha por rendimento, não por estoque (`Vein`, em `RegistryProduction.cs`). `reserve` é o tamanho R; a gente que cabe
+  é K = √(1000 × R ÷ (por pessoa × 1.200)). N pessoas tiram por mês q × por pessoa × K × (1 − e^(−N÷K)), vezes a queda 1 ÷ (1 + 3 × extraído ÷
+  (K × por pessoa × 1.200)), que nunca chega a zero: uma jazida cheia rende metade em uns 80 anos. q é o teor diante do típico do mineral e,
+  nas do gerador, uma variação própria do lugar (0,7 a 1,3). São escolhas de projeto, sem calibração.
+- A gente de uma cidade se divide entre as jazidas ao alcance, mais onde cabe e rende mais; a de todas as cidades conta junta, e cada uma leva
+  pela gente que pôs.
+- Exceção: os cristais azuis do meteoro têm quantidade contada e acabam.
 - Não há desfazer na configuração da produção nem nas intervenções: elas são histórico. Corrige-se com outra intervenção.
 - Quem produz o quê: um perfil é uma lista de bens com peso; a cidade recebe vários, cada um com um peso. A gente que sobra das
   atividades à mão (a exceção) vai para os perfis com algum bem possível ali, pelo peso deles, e dentro de cada um pelo peso dos bens.
+  Numa cidade com população, a comida vem antes dos perfis: ela planta sozinha o que precisa (`docs/arquitetura.md`, O mês do mundo).
   Isso é refeito no começo de cada mês e a cada mudança.
 - Toda cidade tem economia. Os trabalhadores são a % padrão do mundo sobre a população, a % própria da cidade ou um número digitado;
   são refeitos no começo de cada mês. Sem população, só o número digitado.
-- Renovação: a reserva volta (por ano × dias ÷ 365) até a quantidade dada; fica em `occurrence_state`, fora do desfazer.
+- Renovação: o que saiu volta (por ano × dias ÷ 365), e o rendimento com ele; fica em `occurrence_state`, fora do desfazer.
 - Estoque numa data = a soma das movimentações até ela. Totais por país = soma das cidades no território (consulta).
-- Ainda não existe: cultivo sazonal (etapa 6), transporte, consumo pela população, perdas no armazenamento, insumos e cadeias de produção.
+- Ainda não existe: cultivo sazonal (etapa 6), transporte, consumo de outros bens além da comida, perdas no armazenamento, insumos e cadeias de produção.
 
 ## Proteções e geração (valem agora, etapa 2)
 

@@ -409,13 +409,13 @@ func _ready() -> void:
 			(cities if on_cities else chronicle).open_for(domains.current())
 			windows.reveal("cities" if on_cities else "chronicle"))
 	production.month_processed.connect(func(_end: int) -> void: resources.refresh())  # a reserva mostrada mudou
-	demography.setup(domains, territories, clock)  # depois da produção: o mês come o que já estava no estoque
+	demography.setup(domains, terrain, territories, clock, production.layers)
 	production.demography = demography
 	countries.setup(domains, countries_panel, territories, clock, demography)
 	cities.setup(domains, cities_panel, territories, clock, demography, production)
 	demography.month_processed.connect(func(_end: int) -> void:
 		domains.refresh_sheet()
-		production.refresh())
+		production.refresh_soon())
 	commands.applied.connect(func(_cmd: Object) -> void: production.refresh())  # desfazer um parâmetro da demografia relê a tela
 	clock.state_changed.connect(production.refresh)  # o estoque é o da data mostrada: entrar e sair da consulta o muda
 	if domains.usable:

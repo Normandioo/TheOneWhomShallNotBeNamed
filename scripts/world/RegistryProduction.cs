@@ -20,7 +20,7 @@ namespace Evron;
 /// · Configuração e intervenções NÃO têm desfazer: as movimentações são histórico.
 public partial class Registry
 {
-    public const string ProductionEngine = "producao-3";  // 3: sem receitas: pessoas × produção do bem
+    public const string ProductionEngine = "producao-4";  // 4: no mesmo mês da população (RegistryEconomy.cs)
     const double Eps = 1e-9;
 
     const string ProductionMigration = """
@@ -135,8 +135,8 @@ public partial class Registry
         create trigger place_gone before delete on place begin update settlement set place_id = null where place_id = old.id; end;
         """;
 
-    /// Quanto da população trabalha nas cidades sem escolha própria, em %. 0 até o autor definir.
-    public double WorldWorkShare() => Convert.ToDouble(_db.Scalar("select coalesce((select value from economy_setting where key = 'work_pct'), 0)"));
+    /// Quanto da população trabalha nas cidades sem escolha própria, em %. Metade até o autor definir.
+    public double WorldWorkShare() => Convert.ToDouble(_db.Scalar("select coalesce((select value from economy_setting where key = 'work_pct'), 50)"));
 
     public void SetWorldWorkShare(double pct)
     {
@@ -318,14 +318,18 @@ public partial class Registry
     static readonly System.Globalization.CultureInfo Pt = System.Globalization.CultureInfo.GetCultureInfo("pt-BR");
 
     System.Collections.Generic.Dictionary<long, (string Name, string Unit)> GoodNames() =>
-        _db.Rows("select id, name, coalesce(unit, '') from resource_type").ToDictionary(r => Convert.ToInt64(r[0]), r => (Str(r[1]), Str(r[2])));
+        _db.Rows("select id, name, coalesce(unit, '') from resource_type").Append([Food, FoodName, FoodUnit])
+            .ToDictionary(r => Convert.ToInt64(r[0]), r => (Str(r[1]), Str(r[2])));
 
-    sealed record Good(string Name, string Unit, bool Made, bool Renewable, double PerPerson);
+    sealed record Good(string Name, string Unit, string Category, bool Renewable, double PerPerson, string Mineral)
+    {
+        public bool Made => Category == "manufatura";
+    }
 
     System.Collections.Generic.Dictionary<long, Good> GoodsById() =>
-        _db.Rows("select id, name, coalesce(unit, ''), coalesce(category, ''), renewable, coalesce(per_person, 1) from resource_type")
-            .ToDictionary(r => Convert.ToInt64(r[0]), r => new Good(Str(r[1]), Str(r[2]), Str(r[3]) == "manufatura",
-                IsRenewable(Str(r[3]), r[4]), Convert.ToDouble(r[5])));
+        _db.Rows("select id, name, coalesce(unit, ''), coalesce(category, ''), renewable, coalesce(per_person, 1), mineral from resource_type")
+            .ToDictionary(r => Convert.ToInt64(r[0]), r => new Good(Str(r[1]), Str(r[2]), Str(r[3]),
+                IsRenewable(Str(r[3]), r[4]), Convert.ToDouble(r[5]), Str(r[6])));
 
     /// Sem escolha do autor, a categoria decide: vegetação e animal se renovam; mineral (e sem categoria) acaba.
     static bool IsRenewable(string category, object? chosen) => chosen != null ? Convert.ToInt64(chosen) == 1 : category is "vegetal" or "animal";
@@ -378,13 +382,14 @@ public partial class Registry
     public void DeleteActivity(long id) => _db.Run("delete from activity where id = @0", id);
 
     /// O que impede cada bem neste povoado, em t: {good_id: motivo} ("" = dá para produzir). layers: {bem: a camada pintada dele}.
-    public Dictionary GoodBlocks(long settlementId, long t, Terrain terrain, Dictionary layers) => GoodBlocksMaps(settlementId, t, terrain, Maps(layers));
+    public Dictionary GoodBlocks(long settlementId, long t, Terrain terrain, Dictionary layers) => GoodBlocks(settlementId, GroundAt(t, terrain, Maps(layers)));
 
-    Dictionary GoodBlocksMaps(long settlementId, long t, Terrain terrain, System.Collections.Generic.Dictionary<long, Territory> maps)
+    /// only: só estes bens (null = todos).
+    Dictionary GoodBlocks(long settlementId, Ground ground, ICollection<long>? only = null)
     {
         var s = _db.Rows("select lat, lon, reach_km from settlement where id = @0", settlementId);
         if (s.Count == 0) throw new ArgumentException($"a cidade {settlementId} não existe");
-        return Blocks(Convert.ToDouble(s[0][0]), Convert.ToDouble(s[0][1]), Convert.ToDouble(s[0][2]), t, terrain, maps);
+        return Blocks(Convert.ToDouble(s[0][0]), Convert.ToDouble(s[0][1]), Convert.ToDouble(s[0][2]), ground, only);
     }
 
     static System.Collections.Generic.Dictionary<long, Territory> Maps(Dictionary layers)
@@ -395,19 +400,19 @@ public partial class Registry
     }
 
     /// GoodBlocks de um ponto qualquer (serve também a uma cidade sem economia ainda).
-    Dictionary Blocks(double lat, double lon, double reachKm, long t, Terrain terrain, System.Collections.Generic.Dictionary<long, Territory> maps)
+    Dictionary Blocks(double lat, double lon, double reachKm, Ground ground, ICollection<long>? only = null)
     {
         var here = Vec.FromLatLon(lat, lon);
         var blocks = new Dictionary();
-        foreach (var (id, good) in GoodsById())
+        foreach (long id in only ?? ground.Goods.Keys)
         {
+            if (!ground.Goods.TryGetValue(id, out var good)) continue;
             string why = "";
             if (!good.Made)
             {
-                var left = new System.Collections.Generic.Dictionary<long, double>();
-                var (sources, reason) = Sources(here, reachKm, id, !good.Renewable, t, terrain, maps, left, new System.Collections.Generic.Dictionary<long, double>());
-                // O motivo vale só sem fonte ou com a reserva acabada (como no mês).
-                if (sources.Count == 0 || (!good.Renewable && sources.Sum(o => left[o]) <= Eps))
+                var (sources, reason) = Sources(here, reachKm, id, good, ground, new(), new());
+                // O motivo vale só sem fonte ou sem nada para tirar (como no mês).
+                if (sources.Count == 0 || (!good.Renewable && sources.Sum(o => o.Weight) <= Eps))
                     why = char.ToUpper(reason.Replace("parou: ", "")[0]) + reason.Replace("parou: ", "")[1..];
             }
             blocks[id] = why;
@@ -431,7 +436,7 @@ public partial class Registry
             """, settlementId).Select(r =>
         {
             long id = Convert.ToInt64(r[0]), good = Convert.ToInt64(r[1]);
-            var g = goods.GetValueOrDefault(good) ?? new Good("(produto que não existe mais)", "", true, false, 1);
+            var g = goods.GetValueOrDefault(good) ?? new Good("(produto que não existe mais)", "", "manufatura", false, 1, "");
             return new Dictionary
             {
                 ["id"] = id, ["good_id"] = good, ["good"] = g.Name, ["unit"] = g.Unit, ["per_person"] = g.PerPerson,
@@ -499,14 +504,14 @@ public partial class Registry
     }
 
     double StockOf(long settlementId, long good) =>
-        Convert.ToDouble(_db.Scalar("select coalesce(sum(qty), 0) from stock_movement where settlement_id = @0 and good_id = @1", settlementId, good));
+        Convert.ToDouble(_db.Scalar("select coalesce((select qty from stock_balance where settlement_id = @0 and good_id = @1), 0)", settlementId, good));
 
     /// Intervenção do autor: põe (qty > 0) ou tira (qty < 0) um bem do estoque, no instante t. Fica no histórico; não tem desfazer
     /// (para corrigir, outra intervenção). Recusa deixar o estoque negativo.
     public void Intervene(long settlementId, long good, double qty, long t, string note)
     {
         if (!(Math.Abs(qty) > Eps && double.IsFinite(qty))) throw new ArgumentException("informe uma quantidade diferente de zero");
-        if (!GoodExists(good)) throw new ArgumentException("o produto não existe");
+        if (good != Food && !GoodExists(good)) throw new ArgumentException("o produto não existe");
         if (_db.Scalar("select 1 from settlement where id = @0", settlementId) == null) throw new ArgumentException("a cidade não existe");
         _db.Tx(() =>
         {
@@ -517,9 +522,61 @@ public partial class Registry
         });
     }
 
-    // ---- reserva das ocorrências ----
+    // ---- o rendimento das jazidas ----
 
-    /// A quantidade da ocorrência, na unidade do bem (NaN = desconhecida: volta a ser narrativa). Editar uma sugestão a protege.
+    // Uma jazida cheia de gente rende metade em uns 80 anos. O tamanho das jazidas varia milhares de vezes; a gente que cabe cresce com a
+    // raiz dele, em volta de CommonWorkers, para a gigante caber dezenas de milhares e também se gastar. Escolhas de projeto.
+    const double FullYears = 100, WearSpeed = 3, CommonWorkers = 1000;
+
+    /// O tamanho, na unidade do bem, que FullYears de trabalho de uma pessoa representam.
+    static double PerWorker(double perPerson) => perPerson * 12 * FullYears;
+
+    /// Quanta gente trabalha numa jazida deste tamanho sem um atrapalhar o outro.
+    static double WorkersFor(double size, double perPerson) => Math.Sqrt(CommonWorkers * size / PerWorker(perPerson));
+
+    /// Define o tamanho da jazida pela gente que cabe nela (NaN = desconhecido).
+    public ResourceEdit SetOccurrenceWorkers(long id, double workers)
+    {
+        double perPerson = Convert.ToDouble(_db.Scalar("select coalesce(t.per_person, 1) from resource_occurrence o join resource_type t on t.id = o.type_id where o.id = @0", id)
+            ?? throw new ArgumentException($"ocorrência {id} não existe"));
+        return SetOccurrenceReserve(id, workers < 0 ? workers : workers * workers / CommonWorkers * PerWorker(perPerson));
+    }
+
+    /// Só os cristais do meteoro têm quantidade contada e acabam: não há mais de onde vir.
+    static bool IsLimited(string mineral) => mineral == "cristal_azul";
+
+    /// Quanto o lugar rende perto do comum (1): o teor diante do típico do mineral e, numa jazida do gerador, uma variação própria dela.
+    static double Quality(string mineral, object? grade, string deposit, double lat, double lon)
+    {
+        double typical = MineralAmounts.GetValueOrDefault(mineral).Grade;
+        double q = grade == null || typical <= 0 ? 1 : Math.Clamp(Convert.ToDouble(grade) / typical, 0.05, 3);
+        return deposit == "" ? q : q * (0.7 + 0.6 * Math.Abs(Math.Sin(lat * 39.3467 + lon * 11.1351)));
+    }
+
+    /// Uma jazida de um bem que não se renova. Out: o que já saiu dela, menos o que voltou.
+    sealed record Vein(long Id, double Size, double Out, double PerPerson, double Quality, bool Limited)
+    {
+        public double Workers => WorkersFor(Size, PerPerson);
+        double Room => Workers * PerWorker(PerPerson);  // o tamanho que conta para a queda
+        public double Left => Math.Max(Size - Out, 0);
+        /// A parte do rendimento original que resta (1 = intacta); nunca chega a zero.
+        public double Wear => Limited || Size <= 0 ? 1 : 1 / (1 + WearSpeed * Out / Room);
+        /// Como a gente de uma cidade se divide entre as jazidas ao alcance.
+        public double Weight => Limited ? Left : Workers * Quality * Wear;
+
+        /// O que esta gente toda tira num mês: cada um a mais tira menos, e a jazida rende menos enquanto sai (a conta exata da queda
+        /// dentro do mês, para nunca passar do que há).
+        public double Mined(double people)
+        {
+            if (Limited) return Math.Min(people * PerPerson, Left);
+            if (Size <= 0) return 0;
+            double fresh = Quality * PerPerson * Workers * (1 - Math.Exp(-people / Workers)), now = 1 / Wear;
+            return 2 * fresh / (now + Math.Sqrt(now * now + 2 * fresh * WearSpeed / Room));
+        }
+    }
+
+
+    /// O tamanho da jazida, na unidade do bem (NaN = desconhecida: volta a ser narrativa). Editar uma sugestão a protege.
     public ResourceEdit SetOccurrenceReserve(long id, double reserve)
     {
         if (!double.IsNaN(reserve) && !(reserve >= 0 && double.IsFinite(reserve))) throw new ArgumentException("a quantidade é zero ou mais");
@@ -528,17 +585,34 @@ public partial class Registry
             double.IsNaN(reserve) ? null : reserve, id));
     }
 
-    /// {reserve (a do autor; NaN = desconhecida), extracted (o que já saiu), regrown (o que se renovou), left (NaN se desconhecida), policy}.
+    /// {reserve (o tamanho; NaN = desconhecido), extracted (o que já saiu), regrown (o que se renovou), policy, limited (tem quantidade contada),
+    /// left (o que resta, se contada; senão NaN), workers (quantas cabem),
+    /// yield (o que cada uma tira por mês hoje) e wear (a parte do rendimento original que resta)}. NaN se desconhecido.
     public Dictionary OccurrenceReserve(long id)
     {
-        var r = _db.Rows("select reserve, reserve_policy from resource_occurrence where id = @0", id);
-        double reserve = r.Count == 0 || r[0][0] == null ? double.NaN : Convert.ToDouble(r[0][0]);
-        string policy = r.Count == 0 ? "normal" : Str(r[0][1]);
+        var r = _db.Rows("""
+            select o.reserve, o.reserve_policy, o.grade, o.deposit, o.lat, o.lon, t.mineral, coalesce(t.per_person, 1)
+            from resource_occurrence o join resource_type t on t.id = o.type_id where o.id = @0
+            """, id);
+        if (r.Count == 0) throw new ArgumentException($"ocorrência {id} não existe");
         double extracted = Extracted(id), regrown = Regrown(id);
+        var v = r[0];
+        var info = new Dictionary { ["extracted"] = extracted, ["regrown"] = regrown, ["policy"] = Str(v[1]) };
+        foreach (var (key, value) in VeinInfo(v[0], Str(v[1]), v[2], Str(v[3]), v[4], v[5], Str(v[6]), Convert.ToDouble(v[7]), extracted - regrown)) info[key] = value;
+        return info;
+    }
+
+    /// O que as telas mostram de uma jazida (os campos de OccurrenceReserve). outNow: o que já saiu, menos o que voltou.
+    static Dictionary VeinInfo(object? size, string policy, object? grade, string deposit, object? lat, object? lon, string mineral, double perPerson, double outNow)
+    {
+        bool known = size != null, limited = IsLimited(mineral);
+        var vein = new Vein(0, known ? Convert.ToDouble(size) : 0, policy == "reposicao" ? 0 : Math.Max(outNow, 0), perPerson,
+            Quality(mineral, grade, deposit, lat == null ? 0 : Convert.ToDouble(lat), lon == null ? 0 : Convert.ToDouble(lon)), limited);
         return new Dictionary
         {
-            ["reserve"] = reserve, ["extracted"] = extracted, ["regrown"] = regrown, ["policy"] = policy,
-            ["left"] = double.IsNaN(reserve) ? double.NaN : policy == "reposicao" ? reserve : Math.Max(reserve - extracted + regrown, 0),
+            ["reserve"] = known ? vein.Size : double.NaN, ["limited"] = limited, ["left"] = known && limited ? vein.Left : double.NaN,
+            ["workers"] = known && !limited ? vein.Workers : double.NaN,
+            ["yield"] = known && !limited ? perPerson * vein.Quality * vein.Wear : double.NaN, ["wear"] = vein.Wear,
         };
     }
 
@@ -559,14 +633,15 @@ public partial class Registry
 
     sealed class Draw
     {
-        public long Occurrence;
-        public double Planned, Taken;
+        public required Vein From;
+        public double People, Taken;
     }
 
     sealed class Work
     {
         public long Activity, Settlement, Output;
-        public double People, Made;
+        public double People, Made, PerPerson;
+        public string Category = "";
         public List<Draw> Draws = new();  // só de um recurso não renovável
         public string Reason = "";        // o que limitou
     }
@@ -577,86 +652,92 @@ public partial class Registry
     {
         if (end <= start) throw new ArgumentException("o mês termina antes de começar");
         if (MonthDone(end)) return new Dictionary { ["ran"] = false };
+        return new Dictionary { ["ran"] = true, ["activities"] = Produce(start, end, GroundAt(start, terrain, Maps(layers))).Works.Count };
+    }
+
+    /// O que as atividades de todas as cidades fazem no mês, gravado: o id do mês e o que cada uma fez.
+    (long Run, List<Work> Works) Produce(long start, long end, Ground ground)
+    {
         double days = (end - start) / 86400.0;
-        var goods = GoodsById();
-        var maps = Maps(layers);
+        var goods = ground.Goods;
         var regrowth = Regrowth(days);                                           // ocorrência -> renovação deste mês
-        var left = new System.Collections.Generic.Dictionary<long, double>();  // reserva de cada ocorrência no começo do mês
+        var veins = new System.Collections.Generic.Dictionary<long, Vein>();    // as jazidas no começo do mês
         var works = new List<Work>();
+        // As atividades de todas as cidades, na ordem de Activities: as à mão primeiro.
+        var activities = _db.Rows("select settlement_id, id, good_id, workers from activity order by profile_id is not null, position, id")
+            .ToLookup(r => Convert.ToInt64(r[0]), r => (Id: Convert.ToInt64(r[1]), Good: Convert.ToInt64(r[2]), Workers: Convert.ToInt64(r[3])));
 
         foreach (var s in Settlements())
         {
             long sid = (long)s["id"];
             long free = (long)s["workers"];
             var here = Vec.FromLatLon((double)s["lat"], (double)s["lon"]);
-            foreach (var a in Activities(sid))
+            foreach (var a in activities[sid])
             {
-                var w = new Work { Activity = (long)a["id"], Settlement = sid, Output = (long)a["good_id"] };
+                var w = new Work { Activity = a.Id, Settlement = sid, Output = a.Good };
                 works.Add(w);
                 if (!goods.TryGetValue(w.Output, out var good))
                 {
                     w.Reason = "parou: o produto não existe mais";
                     continue;
                 }
-                long assigned = (long)a["workers"], used = Math.Min(assigned, free);
+                w.Category = good.Category;
+                w.PerPerson = good.PerPerson;
+                long assigned = a.Workers, used = Math.Min(assigned, free);
                 free -= used;
                 w.People = used;
                 w.Reason = used == 0 ? "parou: ninguém sem ocupação" : used < assigned ? $"só {used} de {assigned} pessoas: a cidade não tem mais" : "";
                 w.Made = used * good.PerPerson;
                 if (good.Made || used == 0) continue;
-                var (sources, why) = Sources(here, (double)s["reach_km"], w.Output, !good.Renewable, start, terrain, maps, left, regrowth);
-                if (sources.Count == 0 || (!good.Renewable && sources.Sum(o => left[o]) <= Eps))
+                var (sources, why) = Sources(here, (double)s["reach_km"], w.Output, good, ground, veins, regrowth);
+                double weight = good.Renewable ? 0 : sources.Sum(o => o.Weight);
+                if (sources.Count == 0 || (!good.Renewable && weight <= Eps))
                 {
                     w.Made = 0;
                     w.Reason = why;
                     continue;
                 }
                 if (good.Renewable) continue;
-                // Pede o que a gente produz, da ocorrência mais perto para a mais longe. O que passa da reserva fica pedido na mais
-                // perto: a divisão abaixo corta na proporção do que cada povoado pediu.
-                double want = w.Made;
-                foreach (long o in sources)
-                {
-                    double take = Math.Min(want, left[o]);
-                    if (take > Eps) w.Draws.Add(new Draw { Occurrence = o, Planned = take });
-                    want -= take;
-                }
-                if (want > Eps)
-                {
-                    var nearest = w.Draws.FirstOrDefault(d => d.Occurrence == sources[0]);
-                    if (nearest == null) w.Draws.Insert(0, nearest = new Draw { Occurrence = sources[0] });
-                    nearest.Planned += want;
-                }
+                // A gente se divide entre as jazidas ao alcance, mais onde cabe mais e rende mais.
+                foreach (var o in sources.Where(o => o.Weight > 0)) w.Draws.Add(new Draw { From = o, People = used * o.Weight / weight });
             }
         }
 
-        // Dois povoados na mesma ocorrência: se pedirem mais que a reserva, cada um leva a parte proporcional ao que pediu.
-        // Assim a ordem dos povoados no banco não favorece nenhum.
+        // O que sai de cada jazida depende da gente de todas as cidades nela, e cada cidade leva pela gente que pôs:
+        // assim a ordem das cidades no banco não favorece nenhuma.
         var shared = new HashSet<long>();
-        foreach (var group in works.SelectMany(w => w.Draws.Select(d => (w.Settlement, Draw: d))).GroupBy(x => x.Draw.Occurrence))
+        foreach (var group in works.SelectMany(w => w.Draws.Select(d => (w.Settlement, Draw: d))).GroupBy(x => x.Draw.From.Id))
         {
-            double asked = group.Sum(x => x.Draw.Planned), factor = asked > left[group.Key] + Eps ? left[group.Key] / asked : 1;
-            foreach (var x in group) x.Draw.Taken = x.Draw.Planned * factor;
-            if (factor < 1 && group.Select(x => x.Settlement).Distinct().Count() > 1) shared.Add(group.Key);
+            double people = group.Sum(x => x.Draw.People), mined = group.First().Draw.From.Mined(people);
+            foreach (var x in group) x.Draw.Taken = mined * x.Draw.People / people;
+            if (group.Select(x => x.Settlement).Distinct().Count() > 1) shared.Add(group.Key);
         }
         foreach (var w in works.Where(w => w.Draws.Count > 0))
         {
-            double taken = w.Draws.Sum(d => d.Taken);
-            if (taken < w.Made - Eps)
+            double asked = w.Made, best = w.Draws.Sum(d => d.People * d.From.PerPerson * d.From.Quality * d.From.Wear);
+            w.Made = w.Draws.Sum(d => d.Taken);
+            string name = goods[w.Output].Name, why = "";
+            if (w.Draws[0].From.Limited)
             {
-                w.Reason = w.Draws.Any(d => shared.Contains(d.Occurrence))
-                    ? $"limitado: a reserva de {goods[w.Output].Name} foi dividida com outra cidade"
-                    : $"limitado: a reserva de {goods[w.Output].Name} ao alcance acabou";
-                w.Made = taken;
+                if (w.Made < asked - Eps)
+                    why = $"limitado: a reserva de {name} " + (w.Draws.Any(d => shared.Contains(d.From.Id)) ? "foi dividida com outra cidade" : "ao alcance acabou");
             }
+            else if (w.Made < 0.5 * best)
+                why = $"gente demais para as jazidas de {name}: cada pessoa tira {Percent(w.Made / best)} do que tiraria com espaço";
+            else if (w.Draws.Sum(d => d.People * d.From.Wear) / w.People is < 0.9 and var wear)
+                why = $"jazidas de {name} gastas: rendem {Percent(wear)} do que rendiam";
+            if (why != "") w.Reason = why;
         }
 
-        _db.Tx(() =>
+        return _db.Tx(() =>
         {
             long run = _db.Insert("insert into production_run(month_start, month_end, engine) values (@0, @1, @2)", start, end, ProductionEngine);
             foreach (var (occurrence, add) in regrowth)
                 if (add > Eps)
+                {
+                    _db.Run("insert into regrowth(run_id, occurrence_id, qty) values (@0, @1, @2)", run, occurrence, add);
                     _db.Run("insert into occurrence_state(occurrence_id, regrown) values (@0, @1) on conflict(occurrence_id) do update set regrown = regrown + @1", occurrence, add);
+                }
             foreach (var w in works)
             {
                 if (w.Made > Eps)
@@ -664,7 +745,7 @@ public partial class Registry
                     if (w.Draws.Count > 0)
                         foreach (var d in w.Draws.Where(d => d.Taken > Eps))
                             _db.Run("insert into stock_movement(settlement_id, good_id, t, qty, reason, run_id, occurrence_id) values (@0, @1, @2, @3, 'producao', @4, @5)",
-                                w.Settlement, w.Output, end, d.Taken, run, d.Occurrence);
+                                w.Settlement, w.Output, end, d.Taken, run, d.From.Id);
                     else
                         _db.Run("insert into stock_movement(settlement_id, good_id, t, qty, reason, run_id) values (@0, @1, @2, @3, 'producao', @4)",
                             w.Settlement, w.Output, end, w.Made, run);
@@ -675,10 +756,11 @@ public partial class Registry
                 _db.Run("insert into production_result(run_id, activity_id, settlement_id, cycles, produced, note) values (@0, @1, @2, @3, @4, @5)",
                     run, w.Activity, w.Settlement, w.People, w.Made, note == "" ? "nada produzido" : note);
             }
-            return run;
+            return (run, works);
         });
-        return new Dictionary { ["ran"] = true, ["activities"] = works.Count };
     }
+
+    static string Percent(double part) => part < 0.01 ? "menos de 1%" : $"{Math.Round(part * 100)}%";
 
     /// A renovação do mês de cada ocorrência renovável (por ano × dias ÷ 365), sem passar do que já foi tirado dela.
     System.Collections.Generic.Dictionary<long, double> Regrowth(double days)
@@ -694,54 +776,49 @@ public partial class Registry
     }
 
     /// As ocorrências do bem ao alcance que existem no instante t, a mais perto primeiro, e o motivo se não há nenhuma utilizável.
-    /// Preenche left com a reserva que resta de cada uma (a do autor − o extraído + o renovado, já com a renovação deste mês).
-    (List<long> Sources, string Why) Sources(Vec here, double reachKm, long good, bool needReserve, long t, Terrain terrain,
-        System.Collections.Generic.Dictionary<long, Territory> maps, System.Collections.Generic.Dictionary<long, double> left,
-        System.Collections.Generic.Dictionary<long, double> regrowth)
+    /// Do que não se renova, veins guarda cada jazida como está no começo do mês (já com a renovação dele).
+    (List<Vein> Sources, string Why) Sources(Vec here, double reachKm, long id, Good good, Ground ground,
+        System.Collections.Generic.Dictionary<long, Vein> veins, System.Collections.Generic.Dictionary<long, double> regrowth)
     {
-        var near = new List<(long Id, double Km, object? Reserve, string Policy)>();
-        var rows = _db.Rows("""
-            select id, kind, lat, lon, reserve, reserve_policy from resource_occurrence
-            where type_id = @0 and (valid_from is null or valid_from <= @1) and (valid_to is null or @1 < valid_to)
-            """, good, t);
-        var disk = new List<int>();
-        var weights = new List<float>();
-        if (rows.Any(r => Str(r[1]) == "area") && maps.TryGetValue(good, out var map))
+        var near = new List<(Spot At, double Km)>();
+        var spots = ground.Spots[id];
+        if (ground.Maps.TryGetValue(id, out var map) && spots.Any(o => o.Area))
         {
+            var disk = new List<int>();
             var dir = new Vector3((float)here.X, (float)here.Y, (float)here.Z);
-            terrain.DiskInto(dir, Math.Max(reachKm, 0.01), disk, weights);
-            disk.Add(terrain.PixelOf(dir));
+            ground.Terrain.DiskInto(dir, Math.Max(reachKm, 0.01), disk, new List<float>());
+            disk.Add(ground.Terrain.PixelOf(dir));
             var best = new System.Collections.Generic.Dictionary<long, double>();
             foreach (int p in disk)
             {
                 long owner = map.Get(p);
                 if (owner == 0) continue;
-                var c = terrain.DirOf(p);
+                var c = ground.Terrain.DirOf(p);
                 double km = Vec.Angle(here, new Vec(c.X, c.Y, c.Z)) * EvronGeo.RadiusKm;
                 best[owner] = Math.Min(best.GetValueOrDefault(owner, double.MaxValue), km);
             }
-            foreach (var r in rows.Where(r => Str(r[1]) == "area"))
-                if (best.TryGetValue(Convert.ToInt64(r[0]), out double km)) near.Add((Convert.ToInt64(r[0]), km, r[4], Str(r[5])));
+            foreach (var o in spots.Where(o => o.Area))
+                if (best.TryGetValue(o.Id, out double km)) near.Add((o, km));
         }
-        foreach (var r in rows.Where(r => Str(r[1]) == "ponto"))
+        double far = Math.Cos(Math.Min(reachKm / EvronGeo.RadiusKm, Math.PI)) - 1e-9;  // longe demais: descarta sem medir a distância exata
+        foreach (var o in spots)
         {
-            double km = Vec.Angle(here, Vec.FromLatLon(Convert.ToDouble(r[2]), Convert.ToDouble(r[3]))) * EvronGeo.RadiusKm;
-            if (km <= reachKm) near.Add((Convert.ToInt64(r[0]), km, r[4], Str(r[5])));
+            if (o.Area || here.Dot(o.At) < far) continue;
+            double km = Vec.Angle(here, o.At) * EvronGeo.RadiusKm;
+            if (km <= reachKm) near.Add((o, km));
         }
-        string name = Str(_db.Scalar("select name from resource_type where id = @0", good));
-        if (near.Count == 0) return (new List<long>(), $"parou: nenhuma ocorrência de {name} a até {Num(reachKm)} km");
-        if (near.All(n => n.Policy == "bloqueada")) return (new List<long>(), $"parou: a ocorrência de {name} ao alcance está bloqueada pelo autor");
-        var usable = near.Where(n => (!needReserve || n.Reserve != null) && n.Policy != "bloqueada").OrderBy(n => n.Km).ThenBy(n => n.Id).ToList();
-        if (!needReserve) return (usable.Select(n => n.Id).ToList(), "");  // renovável: basta estar ao alcance
-        if (usable.Count == 0) return (new List<long>(), $"parou: a ocorrência de {name} ao alcance não tem quantidade definida (defina a quantidade no painel Recursos)");
-        foreach (var n in usable)
-            if (!left.ContainsKey(n.Id))
-            {
-                double reserve = Convert.ToDouble(n.Reserve);
-                left[n.Id] = n.Policy == "reposicao" ? reserve  // reposta pelo autor (magia): o extraído não diminui
-                    : Math.Max(reserve - Extracted(n.Id) + Regrown(n.Id) + regrowth.GetValueOrDefault(n.Id), 0);
-            }
-        return (usable.Select(n => n.Id).ToList(), $"parou: a reserva de {name} ao alcance acabou");
+        if (near.Count == 0) return (new(), $"parou: nenhuma ocorrência de {good.Name} a até {Num(reachKm)} km");
+        if (near.All(n => n.At.Policy == "bloqueada")) return (new(), $"parou: a ocorrência de {good.Name} ao alcance está bloqueada pelo autor");
+        var usable = near.Where(n => (good.Renewable || n.At.Reserve != null) && n.At.Policy != "bloqueada").OrderBy(n => n.Km).ThenBy(n => n.At.Id).Select(n => n.At).ToList();
+        if (usable.Count == 0) return (new(), $"parou: a ocorrência de {good.Name} ao alcance ainda não diz quantas pessoas cabem nela (preencha no painel Recursos)");
+        return (usable.Select(o =>
+        {
+            if (veins.TryGetValue(o.Id, out var vein)) return vein;
+            if (good.Renewable) return new Vein(o.Id, 0, 0, good.PerPerson, 1, false);  // basta estar ao alcance
+            if (!ground.Net.TryGetValue(o.Id, out double net)) ground.Net[o.Id] = net = Regrown(o.Id) - Extracted(o.Id);
+            return veins[o.Id] = new Vein(o.Id, Convert.ToDouble(o.Reserve), o.Policy == "reposicao" ? 0  // reposta pelo autor (magia): não se gasta
+                : Math.Max(-net - regrowth.GetValueOrDefault(o.Id), 0), good.PerPerson, o.Quality, IsLimited(good.Mineral));
+        }).ToList(), $"parou: a reserva de {good.Name} ao alcance acabou");
     }
 
     /// Exclui um tipo de recurso só se ninguém o usa: nem perfil, nem atividade, nem estoque.

@@ -160,9 +160,10 @@ func setup(domain_hub, resource_panel, place_layer, command_stack, territory_edi
 	panel.reserve_saved.connect(func(text: String) -> void:
 		var value: float = hub.parse_number(text) if text.strip_edges() != "" else NAN
 		if text.strip_edges() != "" and (is_nan(value) or value < 0.0):
-			panel.show_message("A quantidade é um número, zero ou mais (vazio = desconhecida).")
+			panel.show_message("Informe um número, zero ou mais (vazio = desconhecido).")
 			return
-		_apply("definir quantidade", hub.registry.SetOccurrenceReserve(occurrence_id, value)))
+		_apply("definir o tamanho do lugar", hub.registry.SetOccurrenceReserve(occurrence_id, value) if panel._limited
+			else hub.registry.SetOccurrenceWorkers(occurrence_id, value)))
 	panel.duplicate_requested.connect(func() -> void:
 		var cmd = hub.registry.DuplicatePoint(occurrence_id)
 		if cmd != null:
@@ -360,26 +361,26 @@ func _rec_shown() -> Array:
 	return ranked.reduce(func(all, some): return all + some, []).slice(0, REC_LIMIT)
 
 
-## Os minerais do planeta, uma vez só, num desfazer só. Onde o autor afundou a terra não entra nada.
+## Os recursos do planeta (minerais, lavouras, criações…), uma vez só, num desfazer só. Onde o autor afundou a terra não entra nada.
 func add_minerals() -> void:
 	if not can_add_minerals():
 		return
 	panel.minerals_button.disabled = true
-	panel.show_message("Procurando os minerais do planeta…")
+	panel.show_message("Procurando os recursos do planeta…")
 	await panel.get_tree().process_frame
 	await panel.get_tree().process_frame  # o aviso aparece antes da conta
 	panel.minerals_button.disabled = false
 	var made := PlanetWriter.minerals(EvronMaps.directory().trim_suffix("/"))
 	var why: String = made[1]
 	if why == "":
-		var sites: Array = JSON.parse_string(made[0]).filter(func(s): return s.tipo == "petroleo" or terrain.HeightAt(EvronGeo.dir(s.lat, s.lon)) >= 0.0)
+		var sites: Array = JSON.parse_string(made[0]).filter(func(s): return s.mar or terrain.HeightAt(EvronGeo.dir(s.lat, s.lon)) >= 0.0)
 		hub.registry.BeginRecord()
 		var result = hub.registry.ImportMinerals(JSON.stringify(sites))
 		var edit = hub.registry.EndRecord()
 		why = result if result is String else "veja o log"
 		if edit != null:
-			commands.push("pôr os minerais do planeta", edit)
-	panel.show_message("" if why == "" else "Não deu para pôr os minerais: %s." % why)
+			commands.push("pôr os recursos do planeta", edit)
+	panel.show_message("" if why == "" else "Não deu para pôr os recursos: %s." % why)
 
 
 ## Um planeta novo chega com as jazidas num arquivo: a primeira abertura as grava, e só ela.
@@ -388,7 +389,7 @@ func receive_minerals() -> void:
 	if EvronMaps.world == "" or not hub.usable or not FileAccess.file_exists(path):
 		return
 	if not hub.registry.HasMinerals() and hub.registry.ImportMinerals(FileAccess.get_file_as_string(path)) != "":
-		push_warning("Os minerais do planeta não entraram; o botão da janela Recursos tenta de novo.")
+		push_warning("Os recursos do planeta não entraram; o botão da janela Recursos tenta de novo.")
 	DirAccess.remove_absolute(path)
 
 
@@ -532,6 +533,7 @@ func _inside_of(country: int) -> Dictionary:
 				_inside[kind][int(id)] = true
 		_inside["count"] = {}
 		_inside["reserve"] = {}
+		_inside["workers"] = {}
 		_inside["area"] = {}
 		for o in _places():
 			if _inside.occurrences.has(int(o.id)):
@@ -540,6 +542,8 @@ func _inside_of(country: int) -> Dictionary:
 				_inside.area[type] = _inside.area.get(type, 0.0) + o.area_km2
 				if not is_nan(o.reserve):
 					_inside.reserve[type] = _inside.reserve.get(type, 0.0) + o.reserve
+				if not is_nan(o.workers):
+					_inside.workers[type] = _inside.workers.get(type, 0.0) + o.workers
 	return _inside
 
 
@@ -580,6 +584,7 @@ func refresh() -> void:
 			for t in rows:
 				t["count"] = inside.count.get(int(t.id), 0)
 				t["reserve"] = inside.reserve.get(int(t.id), NAN)
+				t["workers"] = inside.workers.get(int(t.id), NAN)
 				t["area_km2"] = inside.area.get(int(t.id), 0.0)
 				t["made_here"] = inside.goods.has(int(t.id))
 		panel.show_country("" if _country == 0 else String(hub.registry.Name(_country)), every_country)
@@ -598,14 +603,12 @@ func refresh() -> void:
 			if generator.active():  # na prévia, as geradas que vão sair somem
 				shown = mine.filter(func(o): return o.origin != "gerada" or o.fixed)
 	var rec_view: bool = rec and (not panel.visible or type_id == 0)
-	var units := {}
 	var renewables := {}
 	if rec_view:
 		_draw_rec()  # desfazer e refazer também mudam as áreas
 		_rec_places = _rec_shown()
 		shown = _rec_places
 		for t in rec_entries:
-			units[int(t.id)] = String(t.unit)
 			if t.renewable:
 				renewables[int(t.id)] = true
 	if TerritoryEditor.is_resource(territories.territory_level):
@@ -624,10 +627,9 @@ func refresh() -> void:
 			continue
 		var title: String = o.type if o.name == "" else "%s · %s" % [o.name, o.type]
 		if rec_view and o.deposit != "":
-			title = "%s: %s" % [o.deposit, o.type]
-		elif rec_view:  # no modo Recursos, a quantidade vai junto do nome (sem ela, ninguém extrai)
-			var reserve := float(o.get("reserve", NAN))
-			title += " · " + ("renovável" if renewables.has(int(o.type_id)) else "sem quantidade" if is_nan(reserve) else ResourcePanel._plain(reserve) + (" " + units.get(int(o.type_id), "") if units.get(int(o.type_id), "") != "" else ""))
+			title = "%s: %s" % [o.deposit, o.type] if o.deposit != o.type else o.type
+		elif rec_view:  # no modo Recursos, quanta gente cabe vai junto do nome (sem isso, ninguém extrai)
+			title += " · " + ("renovável" if renewables.has(int(o.type_id)) else "sem tamanho" if is_nan(o.workers) else ResourcePanel.fits(o.workers))
 		var color := ResourcePanel._color(o.rgb)
 		items.append({"place_id": o.id, "lat": at.x, "lon": at.y, "radius_km": 0.0,
 			"color": Color.WHITE if int(o.id) == occurrence_id else color, "label": ("◆ " if o.kind == "ponto" else "") + title})

@@ -72,7 +72,7 @@ public partial class Registry
     /// As unidades conhecidas e a dimensão de cada uma. Não há conversão entre elas: cada bem usa só a sua.
     static readonly System.Collections.Generic.Dictionary<string, string> UnitDimension = new()
     {
-        ["kg"] = "massa", ["t"] = "massa", ["m³"] = "volume", ["L"] = "volume", ["ha"] = "área", ["km²"] = "área",
+        ["kg"] = "massa", ["t"] = "massa", ["m³"] = "volume", ["L"] = "volume", ["ha"] = "área", ["m²"] = "área", ["km²"] = "área",
         ["unidade"] = "contagem", ["cabeça"] = "contagem", ["kcal"] = "energia",
     };
 
@@ -175,17 +175,17 @@ public partial class Registry
     // ---- divisão entre países ----
 
     /// Como uma área de recurso cai sobre os países (o território pintado): {country_id (0 = fora de país), country, km2, share, reserve}.
-    /// É uma consulta: a ocorrência continua uma só, com a reserva total; a parte de cada país é proporcional à área.
+    /// É uma consulta: a ocorrência continua uma só, com o tamanho total; a parte de cada país é proporcional à área.
     public Array<Dictionary> OccurrenceShares(long occurrenceId, Territory resourceLayer, Territory countries)
     {
         var over = resourceLayer.OverlapKm2(countries, (int)occurrenceId);
         double total = over.Values.Sum(v => v.AsDouble());
         var reserve = OccurrenceReserve(occurrenceId);
-        double left = reserve["left"].AsDouble();
+        double size = reserve["reserve"].AsDouble();
         return new(over.Select(kv => (Country: kv.Key.AsInt64(), Km2: kv.Value.AsDouble())).OrderByDescending(x => x.Km2).Select(x => new Dictionary
         {
             ["country_id"] = x.Country, ["country"] = x.Country == 0 ? "Fora de país" : Name(x.Country), ["km2"] = x.Km2,
-            ["share"] = total > 0 ? x.Km2 / total : 0, ["reserve"] = double.IsNaN(left) || total <= 0 ? double.NaN : left * x.Km2 / total,
+            ["share"] = total > 0 ? x.Km2 / total : 0, ["reserve"] = double.IsNaN(size) || total <= 0 ? double.NaN : size * x.Km2 / total,
         }));
     }
 
