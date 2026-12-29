@@ -428,7 +428,7 @@ static func _resources(m) -> Array:
 			[these([panel.menu_button]), these([panel])], "", Callable(), {"prep": list}),
 		step("Pôr no mapa", "Dentro de um recurso, o ⋯ tem três caminhos: pintar uma área, marcar um ponto (um lugar pequeno, como uma mina) ou gerar pelos mapas do planeta. Um produto fabricado mostra aqui as atividades econômicas que o produzem e as cidades que o fazem ou guardam.",
 			[these([panel.menu_button]), these([panel])], "", Callable(), {"prep": go_tab.call(0)}),
-		step("Onde está", "Uma linha por lugar: o tipo de jazida, o país, o tamanho, a área e a quantidade; sem quantidade, as cidades não produzem dele (um recurso renovável não precisa). O filtro procura por país, tipo ou porte, e o alfinete mostra o lugar no mapa. Clique numa linha para abrir o lugar embaixo: quantidade, ver, pintar, mover, excluir e proteger. Em Detalhes avançados ficam nome, teor, datas, quem conhece e direitos.",
+		step("Onde está", "Uma linha por lugar: o tipo de jazida, o país, o tamanho, a área e quanto uma pessoa tira por mês ali. Uma jazida rende menos com gente demais e quanto mais se tira dela, mas não acaba. O filtro procura por país, tipo ou porte, e o alfinete mostra o lugar no mapa. Clique numa linha para abrir o lugar embaixo: quantas pessoas cabem, ver, pintar, mover, excluir e proteger. Em Detalhes avançados ficam nome, teor, datas, quem conhece e direitos.",
 			[page.call(0), these([panel])], "clique num lugar da lista.", Callable(), {"prep": go_tab.call(0)}),
 		step("Gerar sozinho", "1 · Onde procurar: escolha um modelo; as etiquetas dizem o que ele procura e Mudar critérios abre as condições. 2 · Como preencher: Tudo que serve segue o mapa (trechos com menos de 5.000 km² ficam de fora; no máximo 200, os maiores); Alguns lugares faz manchas separadas. 3 · Quanto há é opcional. Mostrar no mapa abre a prévia; embaixo, Aplicar grava e Descartar desiste. ‹ volta para o recurso.",
 			[page.call(1), these([panel])], "peça uma prévia e descarte.", Callable(), {"prep": go_tab.call(1)}),
@@ -463,7 +463,7 @@ static func _settlements(m) -> Array:
 			[nodes.call(["create_activity"]), these([panel])], "", Callable(), {"prep": open_first}),
 		step("Estoque e detalhes", "O estoque na data mostrada (± Pôr ou tirar lança uma quantidade). Em Detalhes: o nome, quem trabalha (a % do mundo, uma própria ou um número) e até onde busca recursos. O ⋯ do alto vê no mapa e move.",
 			[nodes.call(["stock_title", "menu_button"]), these([panel])], "", Callable(), {"prep": open_first}),
-		step("Crescimento da população", "Essa tela mostra como a população de cada cidade muda a cada mês: nascimentos, mortes, aglomeração perto do teto (a terra em volta e o bioma) e fome, se faltar comida na cidade. Por quê? explica as contas; um número que você der na ficha prevalece. Se algo antes mudou, o aviso oferece Recalcular, com a mesma semente; os parâmetros ficam embaixo.",
+		step("Crescimento da população", "Essa tela mostra como a população de cada cidade muda a cada mês: nascimentos, mortes e fome. Ela planta sozinha na terra em volta; quando falta terra, falta comida. Por quê? explica as contas; um número que você der na ficha prevalece. Se algo antes mudou, o aviso oferece Recalcular, com a mesma semente; os parâmetros ficam embaixo.",
 			[these([panel.totals_button.get_parent()]), these([panel])], "abra Crescimento da população e volte.", screen, {"prep": list}),
 		step("Ver a produção", "Avance o tempo no alto à direita: a produção e a demografia acontecem a cada mês que passa.", [these([m.tool_panel.time_slot])]),
 	]

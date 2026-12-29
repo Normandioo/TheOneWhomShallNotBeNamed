@@ -1,6 +1,6 @@
 extends "res://tests/test_suite.gd"
 ## Produção. Sem cena: a conversão de um mundo com receitas, as contas de um mês (pessoas × o que cada uma produz), o mês que não se
-## repete, a reserva que acaba e é dividida entre povoados, renovável e não renovável, o alcance, o histórico, as cidades e os perfis.
+## repete, as jazidas que cansam e são divididas entre povoados, renovável e não renovável, o alcance, o histórico, as cidades e os perfis.
 ## Com a cena: os perfis pela tela, o calendário processando o mês e o bem fabricado no painel Recursos.
 ## As linhas "ERROR" das recusas são esperadas.
 
@@ -26,7 +26,7 @@ func run() -> void:
 	var sal := _good("Sal", "kg", "mineral", 10.0)
 	var carvao := _good("Carvão", "kg", "manufatura", 0.5)
 	var point: int = r.AddPoint(sal, 0.0, 10.0).Id
-	r.SetOccurrenceReserve(point, 1000.0)
+	r.SetOccurrenceWorkers(point, 1e9)  # sobra lugar: cada um rende o cheio
 	var vila: int = r.CreateSettlement("Vila do Sal", 0.0, 10.1, 40)  # ~11 km do sal
 	r.AddActivity(vila, sal, 15)
 	r.AddActivity(vila, sal, 5)  # o mesmo bem soma na mesma atividade
@@ -60,27 +60,28 @@ func run() -> void:
 	var mar: int = Calendar.to_seconds(1, 3, 1)
 	r.RunMonth(feb, mar, terrain, {})
 	var reserve: Dictionary = r.OccurrenceReserve(point)
-	if not _near(_stock(vila, sal), 400.0) or not _near(reserve.left, 600.0) or not _near(reserve.extracted, 400.0):
-		return fail("a reserva do não renovável desconta o produzido: %s" % [reserve])
-	ok("não renovável: a reserva desconta o que saiu")
+	if not _near(_stock(vila, sal), 400.0) or not _near(reserve.wear, 1.0) or not _near(reserve.extracted, 400.0):
+		return fail("o que saiu fica contado na jazida: %s" % [reserve])
+	ok("não renovável: a jazida guarda o que saiu dela")
 
-	# Dois povoados na mesma ocorrência, com pouca reserva: cada um leva a parte proporcional ao que pediu.
+	# Dois povoados numa jazida pequena: juntos tiram menos por pessoa, e cada um leva pela gente que pôs.
 	var vizinha: int = r.CreateSettlement("Vila Vizinha", 0.0, 9.9, 30)
 	r.AddActivity(vizinha, sal, 30)
-	r.SetOccurrenceReserve(point, 600.0)  # sobram 200
+	r.SetOccurrenceWorkers(point, 10.0)
 	var apr: int = Calendar.to_seconds(1, 4, 1)
 	r.RunMonth(mar, apr, terrain, {})
 	var got_vila := _stock(vila, sal) - 400.0
 	var got_vizinha := _stock(vizinha, sal)
-	if not _near(got_vila + got_vizinha, 200.0) or not _near(got_vila / got_vizinha, 20.0 / 30.0) or r.OccurrenceReserve(point).left > 1e-6:
+	if got_vila + got_vizinha > 100.0 or got_vizinha <= 0.0 or not _near(got_vila / got_vizinha, 20.0 / 30.0):
 		return fail("divisão proporcional: vila %.2f, vizinha %.2f" % [got_vila, got_vizinha])
-	if not r.Activities(vizinha)[0].last.contains("dividida com outra cidade"):
-		return fail("a nota diz que a reserva foi dividida")
+	if not r.Activities(vizinha)[0].last.contains("gente demais para as jazidas de Sal"):
+		return fail("a nota diz que há gente demais: %s" % r.Activities(vizinha)[0].last)
 	var may: int = Calendar.to_seconds(1, 5, 1)
 	r.RunMonth(apr, may, terrain, {})
-	if not r.Activities(vizinha)[0].last.begins_with("parou: a reserva de Sal ao alcance acabou"):
-		return fail("reserva acabada: %s" % [r.Activities(vizinha)])
-	ok("reserva dividida pela proporção pedida, sem favorecer a ordem; reserva acabada para a produção")
+	var later := _stock(vizinha, sal) - got_vizinha
+	if later <= 0.0 or later >= got_vizinha:
+		return fail("a jazida rende menos a cada mês, sem parar: %f depois de %f" % [later, got_vizinha])
+	ok("jazida cheia: rende menos por pessoa, dividida pela gente de cada cidade, e cansa sem acabar")
 
 	# Menos gente que a posta à mão: a primeira atividade fica com ela.
 	r.SetSettlement(vila, "Vila do Sal", 25, 50.0)
@@ -120,7 +121,7 @@ func run() -> void:
 		return fail("renovável sem quantidade produz e não gasta: %s" % [r.Activities(aldeia)])
 	if not r.Activities(longe)[0].last.begins_with("parou: nenhuma ocorrência de Lenha a até 50 km"):
 		return fail("sem ocorrência perto: %s" % [r.Activities(longe)])
-	if not r.Activities(sem)[0].last.contains("não tem quantidade definida"):
+	if not r.Activities(sem)[0].last.contains("quantas pessoas cabem"):
 		return fail("não renovável sem quantidade: %s" % [r.Activities(sem)])
 	if not r.Activities(borda)[0].last.begins_with("parou: nenhuma ocorrência"):
 		return fail("área fora do alcance de 10 km: %s" % [r.Activities(borda)])
@@ -130,8 +131,8 @@ func run() -> void:
 	if not r.Activities(borda)[0].last.begins_with("+20 kg de Lenha"):
 		return fail("área pintada ao alcance: %s" % [r.Activities(borda)])
 	var edit = r.SetGoodProduction(lenha, 3.0, false)  # o autor decide que esta madeira acaba
-	if r.ResourceTypes("Lenha")[0].renewable or not String(r.GoodBlocks(aldeia, aug, terrain, {})[lenha]).contains("quantidade"):
-		return fail("marcado como não renovável, passa a pedir quantidade")
+	if r.ResourceTypes("Lenha")[0].renewable or not String(r.GoodBlocks(aldeia, aug, terrain, {})[lenha]).contains("quantas pessoas cabem"):
+		return fail("marcado como não renovável, passa a pedir quanta gente cabe")
 	edit.Undo()
 	if not r.ResourceTypes("Lenha")[0].renewable or r.ResourceTypes("Lenha")[0].per_person != 2.0 or r.SetGoodProduction(lenha, 0.0, true) != null:
 		return fail("desfazer a produção do bem; zero é recusado")
@@ -156,6 +157,8 @@ func run() -> void:
 	r.Close()
 	ok("histórico conservado; exclusões só sem uso; reabrir guarda tudo")
 	if not _test_cities():
+		return
+	if not _test_veins():
 		return
 	if not _test_profiles():
 		return
@@ -214,7 +217,7 @@ func _run_scene() -> void:
 	reg.SetResourceType(sal, "Sal", "", "mineral", "kg", 0xffffff)
 	reg.SetGoodProduction(sal, 10.0, false)
 	var point: int = reg.AddPoint(sal, 0.0, 10.0).Id
-	reg.SetOccurrenceReserve(point, 5000.0)
+	reg.SetOccurrenceWorkers(point, 1e9)
 	main.tool_panel.settlements_toggle.button_pressed = true
 	await frames(2)
 	if not panel.visible or not panel.list_box.visible or main.resources.panel.visible:
@@ -285,6 +288,7 @@ func _run_scene() -> void:
 
 	main.clock.now = Calendar.to_seconds(1, 1, 15)
 	main.clock.advance_months(1)  # passa por 1º de fevereiro: janeiro é processado
+	await frames(2)  # a tela se relê no fim do quadro
 	var shown_text: Array = panel.activity_cards()[1].find_children("*", "Label", true, false).map(func(l): return l.text)
 	if not _near(_stock_of(reg, village, sal), 300.0) or not _near(_stock_of(reg, village, sword), 10.0) or not shown_text.any(func(t): return t.contains("+300 kg de Sal")):
 		return fail("o calendário processa janeiro e o cartão mostra: %s %s" % [reg.Stock(village), shown_text])
@@ -495,6 +499,52 @@ func _test_cities() -> bool:
 ## Perfis: o exemplo do desenho. 600 pessoas, 20 à mão; Mineração (ferro 2, cobre 1, estanho 1) com peso 7 e Pastoreio com peso 3;
 ## sem estanho ao alcance, Mineração reparte 406 entre ferro e cobre (2:1) e Pastoreio fica com 174. Tirar um perfil passa a gente
 ## ao outro; um perfil sem nada possível não leva ninguém; o mês usa as atividades dos perfis e refazer a distribuição guarda o resultado.
+## O rendimento das jazidas: cansa sem zerar, a boa leva a gente, a reposta não cansa, e os cristais do meteoro acabam.
+func _test_veins() -> bool:
+	r.Open(_fresh("production_veins.db"))
+	var sal := _good("Sal", "kg", "mineral", 10.0)
+	var near: int = r.AddPoint(sal, 0.0, 10.01).Id
+	var big: int = r.AddPoint(sal, 0.0, 10.3).Id
+	r.SetOccurrenceWorkers(near, 1.0)
+	r.SetOccurrenceWorkers(big, 100.0)
+	var vila: int = r.CreateSettlement("Vila", 0.0, 10.0, 100)
+	r.AddActivity(vila, sal, 100)
+	var made: Array = []
+	for m in 1200:
+		var had := _stock(vila, sal)
+		r.RunMonth(m * 2592000, (m + 1) * 2592000, terrain, {})
+		if m in [0, 599, 1199]:
+			made.append(_stock(vila, sal) - had)
+	var a: Dictionary = r.OccurrenceReserve(near)
+	var b: Dictionary = r.OccurrenceReserve(big)
+	if made[0] < 600.0 or made[0] > 640.0 or made[1] >= made[0] or made[2] >= made[1] or made[2] < 0.25 * made[0] or b.extracted < 90.0 * a.extracted:
+		return _no("a jazida cansa devagar e a maior leva a gente: %s, perto %s, grande %s" % [made, a, b])
+	if absf(b.wear - 1.0 / (1.0 + 3.0 * b.extracted / (100.0 * 10.0 * 1200.0))) > 1e-9 or not _near(b.workers, 100.0) or not _near(b.yield, 10.0 * b.wear):
+		return _no("o rendimento sai do que já foi tirado: %s" % [b])
+	if not r.Activities(vila)[0].last.contains("gastas"):
+		return _no("a nota diz que a jazida cansou: %s" % r.Activities(vila)[0].last)
+	r.SetOccurrenceDetails(big, NAN, NAN, "", NAN, "reposicao", -9223372036854775807 - 1, 9223372036854775807)
+	if r.OccurrenceReserve(big).wear != 1.0:
+		return _no("a reposta pelo autor não cansa")
+	var err: String = r.ImportMinerals('[{"tipo":"meteoro","nome":"Chuva de cristais","lat":20.0,"lon":20.0,"mar":false,"porte":"média","tamanho":1.0,"minerais":["cristal_azul"]}]')
+	var blue: Dictionary = r.ResourceTypes("Cristais azuis")[0]
+	var spot: int = int(r.Occurrences(int(blue.id))[0].id)
+	r.SetOccurrenceReserve(spot, 5.0)
+	r.SetGoodProduction(int(blue.id), 1.0, false)
+	var one: int = r.CreateSettlement("Uma", 20.0, 20.1, 10)
+	var two: int = r.CreateSettlement("Outra", 20.0, 19.9, 10)
+	r.AddActivity(one, int(blue.id), 2)
+	r.AddActivity(two, int(blue.id), 6)
+	for m in [1200, 1201]:
+		r.RunMonth(m * 2592000, (m + 1) * 2592000, terrain, {})
+	if err != "" or not _near(_stock(one, int(blue.id)), 1.25) or not _near(_stock(two, int(blue.id)), 3.75) or r.OccurrenceReserve(spot).left > 1e-6 \
+			or not r.Activities(one)[0].last.begins_with("parou: a reserva de Cristais azuis"):
+		return _no("os cristais acabam, divididos pela gente: %s %s" % [err, r.Activities(one)])
+	r.Close()
+	ok("jazidas: 100 anos cansam sem zerar, a maior leva a gente, a reposta não cansa e os cristais acabam")
+	return true
+
+
 func _test_profiles() -> bool:
 	var path := _fresh("production_profiles.db")
 	r.Open(path)
@@ -520,7 +570,7 @@ func _test_profiles() -> bool:
 	r.SetSettlementProfile(vila, pasto, 3.0)
 	r.SetSettlementProfile(vila, pesca, 5.0)  # nada possível ali: não leva ninguém
 	var start: int = Calendar.to_seconds(1, 1, 1)
-	var outside: Dictionary = r.DistributeWorkers(vila, start, terrain, {})
+	var outside: Dictionary = r.DistributeWorkers(vila, start, terrain, {}, null)
 	var by := func() -> Dictionary:
 		var d := {}
 		for a in r.Activities(vila):
@@ -532,7 +582,7 @@ func _test_profiles() -> bool:
 	if Array(r.Activities(vila)).map(func(a): return a.profile) != ["", "Mineração", "Mineração", "Pastoreio"]:
 		return _no("as atividades dos perfis dizem de qual perfil vieram")
 	r.AddActivity(vila, espada, 1)  # à mão: tira da parte dos perfis
-	r.DistributeWorkers(vila, start, terrain, {})
+	r.DistributeWorkers(vila, start, terrain, {}, null)
 	var auto_total := 0
 	for a in r.Activities(vila):
 		if int(a.profile_id) != 0:
@@ -540,10 +590,10 @@ func _test_profiles() -> bool:
 	if auto_total != 579:
 		return _no("os perfis ficam com o que sobra das à mão: %d" % auto_total)
 	var feb: int = Calendar.to_seconds(1, 2, 1)
-	r.DistributeAll(start, terrain, {})
+	r.DistributeAll(start, terrain, {}, null)
 	var ids: Array = Array(r.Activities(vila)).map(func(a): return int(a.id))
 	r.RunMonth(start, feb, terrain, {})
-	r.DistributeWorkers(vila, feb, terrain, {})
+	r.DistributeWorkers(vila, feb, terrain, {}, null)
 	var after: Array = Array(r.Activities(vila))
 	if after.map(func(a): return int(a.id)) != ids or not after.filter(func(a): return a.good == "Ferro")[0].last.begins_with("+"):
 		return _no("o mês produz pelos perfis e refazer a distribuição guarda o resultado: %s" % [after])
@@ -551,7 +601,7 @@ func _test_profiles() -> bool:
 	if preview.size() != 1 or Array(preview[0].possible) != ["Cobre", "Ferro"]:
 		return _no("a prévia diz o que o perfil faria em cada cidade: %s" % [preview])
 	r.SetSettlementProfile(vila, pasto, 0.0)
-	r.DistributeWorkers(vila, feb, terrain, {})
+	r.DistributeWorkers(vila, feb, terrain, {}, null)
 	if by.call().get("Ferro", 0) != 386 or by.call().get("Cobre", 0) != 193 or by.call().has("Ovelha"):
 		return _no("tirar um perfil passa a gente aos outros: %s" % [by.call()])
 	r.DeleteProfile(mina)

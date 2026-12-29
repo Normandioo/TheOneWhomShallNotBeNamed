@@ -129,7 +129,8 @@ public partial class Registry
         new(_db.Rows("""
                 select t.id, t.name, t.description, t.category, t.unit, t.rgb,
                        (select count(*) from resource_occurrence o where o.type_id = t.id), coalesce(t.per_person, 1), t.renewable, t.mineral,
-                       (select sum(o.reserve) from resource_occurrence o where o.type_id = t.id)
+                       (select sum(o.reserve) from resource_occurrence o where o.type_id = t.id),
+                       (select sum(sqrt(o.reserve)) from resource_occurrence o where o.type_id = t.id)
                 from resource_type t order by t.name collate nocase, t.id
                 """)
             .Where(r => Matches(Str(r[1]), text))
@@ -138,7 +139,8 @@ public partial class Registry
                 ["id"] = Convert.ToInt64(r[0]), ["name"] = Str(r[1]), ["description"] = Str(r[2]), ["category"] = Str(r[3]),
                 ["unit"] = Str(r[4]), ["rgb"] = Convert.ToInt64(r[5]), ["count"] = Convert.ToInt64(r[6]),
                 ["per_person"] = Convert.ToDouble(r[7]), ["renewable"] = IsRenewable(Str(r[3]), r[8]),
-                ["group"] = MineralGroup(Str(r[9])), ["reserve"] = r[10] == null ? double.NaN : Convert.ToDouble(r[10]),
+                ["group"] = MineralGroup(Str(r[9]), Str(r[3])), ["reserve"] = r[10] == null ? double.NaN : Convert.ToDouble(r[10]),
+                ["limited"] = IsLimited(Str(r[9])), ["workers"] = r[10] == null || IsLimited(Str(r[9])) ? double.NaN : Convert.ToDouble(r[11]) * WorkersFor(1, Convert.ToDouble(r[7])),
             }));
 
     // ---- ocorrências ----
@@ -191,21 +193,33 @@ public partial class Registry
     public ResourceEdit DeleteOccurrence(long id) => Remove("resource_occurrence", OccurrenceColumns, id);
 
     /// As ocorrências de um tipo (0 = todas), na ordem de criação: {id, type_id, type, rgb, name, kind ("ponto" | "area"),
-    /// lat, lon (0 numa área), origin, state, note, fixed, reserve (NaN = sem quantidade), deposit e size (o tipo e o porte de uma jazida do gerador; "")}.
-    public Array<Dictionary> Occurrences(long typeId) =>
-        new(_db.Rows("""
-                select o.id, o.type_id, t.name, t.rgb, o.name, o.kind, o.lat, o.lon, o.origin, o.state, o.note, o.fixed, o.reserve, o.deposit, o.size
+    /// lat, lon (0 numa área), origin, state, note, fixed, reserve (NaN = sem quantidade), deposit e size (o tipo e o porte de uma jazida do gerador; "")
+    /// e os outros campos de OccurrenceReserve; com typeId 0, yield e wear são os da jazida intacta (somar o que saiu de todas é lento)}.
+    public Array<Dictionary> Occurrences(long typeId)
+    {
+        var list = new Array<Dictionary>();
+        foreach (var r in _db.Rows("""
+                select o.id, o.type_id, t.name, t.rgb, o.name, o.kind, o.lat, o.lon, o.origin, o.state, o.note, o.fixed, o.reserve, o.deposit, o.size,
+                       o.reserve_policy, o.grade, t.mineral, coalesce(t.per_person, 1),
+                       case when @0 = 0 then 0 else coalesce((select sum(m.qty) from stock_movement m where m.occurrence_id = o.id and m.reason = 'producao'), 0)
+                           - coalesce((select s.regrown from occurrence_state s where s.occurrence_id = o.id), 0) end
                 from resource_occurrence o join resource_type t on t.id = o.type_id
                 where @0 = 0 or o.type_id = @0 order by o.id
-                """, typeId)
-            .Select(r => new Dictionary
+                """, typeId))
+        {
+            var row = new Dictionary
             {
                 ["id"] = Convert.ToInt64(r[0]), ["type_id"] = Convert.ToInt64(r[1]), ["type"] = Str(r[2]), ["rgb"] = Convert.ToInt64(r[3]),
                 ["name"] = Str(r[4]), ["kind"] = Str(r[5]), ["lat"] = r[6] == null ? 0.0 : Convert.ToDouble(r[6]),
                 ["lon"] = r[7] == null ? 0.0 : Convert.ToDouble(r[7]), ["origin"] = Str(r[8]), ["state"] = Str(r[9]), ["note"] = Str(r[10]), ["fixed"] = Convert.ToInt64(r[11]) == 1,
-                ["reserve"] = r[12] == null ? double.NaN : Convert.ToDouble(r[12]), ["deposit"] = Str(r[13]), ["size"] = Str(r[14]),
+                ["deposit"] = Str(r[13]), ["size"] = Str(r[14]),
                 ["area_km2"] = r[13] == null ? 0.0 : PlanetGenerator.DepositArea(Str(r[13]), Str(r[14]), Convert.ToDouble(r[6]), Convert.ToDouble(r[7])),
-            }));
+            };
+            foreach (var (key, value) in VeinInfo(r[12], Str(r[15]), r[16], Str(r[13]), r[6], r[7], Str(r[17]), Convert.ToDouble(r[18]), Convert.ToDouble(r[19]))) row[key] = value;
+            list.Add(row);
+        }
+        return list;
+    }
 
     /// O tipo de uma ocorrência; 0 se ela não existe.
     public long OccurrenceType(long id) =>

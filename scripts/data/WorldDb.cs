@@ -10,6 +10,10 @@ public partial class WorldDb : RefCounted
 {
     SqliteConnection? _db;
 
+    // As consultas com parâmetros, prontas para repetir: o cálculo do mês faz as mesmas dezenas para cada cidade.
+    readonly Dictionary<string, SqliteCommand> _ready = new();
+    const int MaxReady = 200;
+
     /// Abre (ou cria) o arquivo; ":memory:" para testes. Chaves estrangeiras ligadas.
     public void Open(string path)
     {
@@ -25,7 +29,18 @@ public partial class WorldDb : RefCounted
         catch { Close(); throw; }
     }
 
-    public void Close() { _db?.Dispose(); _db = null; }
+    public void Close()
+    {
+        ForgetReady();
+        _db?.Dispose();
+        _db = null;
+    }
+
+    void ForgetReady()
+    {
+        foreach (var cmd in _ready.Values) cmd.Dispose();
+        _ready.Clear();
+    }
 
     public bool IsOpen() => _db != null;
 
@@ -56,27 +71,24 @@ public partial class WorldDb : RefCounted
 
     internal object? Scalar(string sql, params object?[] args)
     {
-        using var cmd = Cmd(sql, args);
-        return cmd.ExecuteScalar();
+        return Cmd(sql, args).ExecuteScalar();
     }
 
     internal int Run(string sql, params object?[] args)
     {
-        using var cmd = Cmd(sql, args);
-        return cmd.ExecuteNonQuery();
+        return Cmd(sql, args).ExecuteNonQuery();
     }
 
     /// INSERT e devolve o id da linha.
     internal long Insert(string sql, params object?[] args)
     {
         Run(sql, args);
-        return Convert.ToInt64(Scalar("select last_insert_rowid()"));
+        return SQLitePCL.raw.sqlite3_last_insert_rowid(_db!.Handle);
     }
 
     internal List<object?[]> Rows(string sql, params object?[] args)
     {
-        using var cmd = Cmd(sql, args);
-        using var r = cmd.ExecuteReader();
+        using var r = Cmd(sql, args).ExecuteReader();
         var rows = new List<object?[]>();
         while (r.Read())
         {
@@ -102,9 +114,16 @@ public partial class WorldDb : RefCounted
 
     SqliteCommand Cmd(string sql, object?[] args)
     {
-        var cmd = _db!.CreateCommand();
-        cmd.CommandText = sql;
-        for (int i = 0; i < args.Length; i++) cmd.Parameters.AddWithValue("@" + i, args[i] ?? DBNull.Value);
+        if (!_ready.TryGetValue(sql, out var cmd))
+        {
+            if (_ready.Count >= MaxReady) ForgetReady();  // SQL montado com nomes dentro: não crescer sem fim
+            cmd = _db!.CreateCommand();
+            cmd.CommandText = sql;
+            for (int i = 0; i < args.Length; i++) cmd.Parameters.AddWithValue("@" + i, args[i] ?? DBNull.Value);
+            _ready[sql] = cmd;
+            return cmd;
+        }
+        for (int i = 0; i < args.Length; i++) cmd.Parameters[i].Value = args[i] ?? DBNull.Value;
         return cmd;
     }
 }

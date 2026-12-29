@@ -89,6 +89,7 @@ func _draw_lines() -> void:
 		_population()
 	if kind == "pais":
 		_city_line()
+		_money()
 	_relations()
 	if kind == "pais":
 		_chronicle()
@@ -159,6 +160,19 @@ func _city_line() -> void:
 	biggest.sort_custom(func(a, b): return a.population > b.population)
 	_line(CITIES, _count(_cities.size(), "cidade", "cidades"), CITIES, "economy",
 		biggest.slice(0, FACTS).map(func(c): return [String(c.name), _full(c.population)]))
+
+
+func _money() -> void:
+	var money: Dictionary = _sheet.get("money", {})
+	if money.is_empty():
+		return
+	var facts: Array = []
+	if money.uses != "":
+		facts.append(["Imposto sobre vendas", ("%s%%" % money.tax).replace(".0%", "%").replace(".", ",")])
+		facts.append(["Vendas no mês", _full(money.made)])
+	for p in money.purses:
+		facts.append(["Cofre do país", "%s %s" % [_full(p.treasury), p.name]])
+	_line("Moeda", String(money.uses) if money.uses != "" else "sem moeda", "Governo", "economy", facts)
 
 
 func _relations() -> void:

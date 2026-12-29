@@ -7,8 +7,8 @@ using Godot;
 
 namespace Evron;
 
-/// Os minerais de um planeta gerado no banco: as jazidas de PlanetGenerator.Deposits viram pontos de recurso, com quantidade e teor.
-/// Entram uma vez só (na criação ou pelo botão). A origem é 'importada': a geração por regra troca apenas as 'gerada', e estas ficam.
+/// Os minerais e os outros recursos (PlanetProduce.cs) de um planeta gerado no banco: as jazidas de PlanetGenerator.Deposits viram pontos de recurso, com quantidade e teor.
+/// Cada um dos dois grupos entra uma vez só (na criação ou pelo botão): um mundo que já tinha os minerais recebe só os outros. A origem é 'importada': a geração por regra troca apenas as 'gerada', e estas ficam.
 public partial class Registry
 {
     const string MineralsMigration = """
@@ -23,6 +23,7 @@ public partial class Registry
     {
         ["ferrosos"] = "Metais do ferro e ligas", ["comuns"] = "Metais comuns", ["preciosos"] = "Metais preciosos", ["raros"] = "Raros e estratégicos",
         ["gemas"] = "Gemas", ["industriais"] = "Minerais industriais", ["construcao"] = "Construção", ["energia"] = "Energia",
+        ["agricultura"] = "Agricultura", ["pecuaria"] = "Pecuária", ["produtos"] = "Produtos da natureza", ["formacoes"] = "Formações naturais", ["magicos"] = "Recursos mágicos",
     };
 
     // Quanto uma pessoa tira por mês, na unidade do mineral (kg nos preciosos e gemas, t no resto). Escolha de projeto; o autor muda em Editar.
@@ -51,16 +52,30 @@ public partial class Registry
         ["amianto"] = (1e6, 6), ["obsidiana"] = (4e6, 0), ["pedra_pomes"] = (3e7, 0), ["calcario"] = (2e9, 0),
         ["marmore"] = (3e7, 0), ["granito"] = (2e9, 0), ["ardosia"] = (2e7, 0), ["argila"] = (9e8, 0),
         ["caulim"] = (7e7, 0), ["areia"] = (1e9, 0), ["carvao"] = (1e9, 0), ["petroleo"] = (2e8, 0),
-        ["gas"] = (1e8, 0),
+        ["gas"] = (1e8, 0), ["ambar"] = (3e5, 0), ["arenito"] = (1e9, 0), ["basalto"] = (2e9, 0), ["cristal_azul"] = (2e3, 0),
     };
 
     static bool SoldByKilo(string group) => group is "preciosos" or "gemas";
 
-    static string MineralGroup(string code) =>
-        PlanetGenerator.Minerals.FirstOrDefault(m => m.Code == code).Group is string g ? MineralGroups[g] : "";
+    sealed record MapGood(string Code, string Name, string Group, string Category, string Unit, double PerPerson, bool Produce);
 
-    /// O mundo já recebeu os minerais do gerador?
-    public bool HasMinerals() => _db.Scalar("select 1 from resource_type where mineral is not null limit 1") != null;
+    /// Tudo o que o gerador põe no mapa: os minerais e depois os outros, na ordem das cores.
+    static readonly MapGood[] MapGoods = PlanetGenerator.Minerals
+        .Select(m => new MapGood(m.Code, m.Name, m.Group, "mineral", SoldByKilo(m.Group) ? "kg" : "t", MinedPerPerson[m.Group], false))
+        .Concat(PlanetGenerator.Produce.Select(p => new MapGood(p.Code, p.Name, p.Group, p.Category, p.Unit, p.PerPerson, true))).ToArray();
+
+    /// O grupo que a tabela mostra ("" = não é do gerador, ou o autor mudou a categoria).
+    static string MineralGroup(string code, string category) =>
+        MapGoods.FirstOrDefault(m => m.Code == code && m.Category == category) is { } g ? MineralGroups[g.Group] : "";
+
+    bool HasBatch(bool produce)
+    {
+        var codes = MapGoods.Where(m => m.Produce == produce).Select(m => m.Code).ToHashSet();
+        return _db.Rows("select mineral from resource_type where mineral is not null").Any(r => codes.Contains(Str(r[0])));
+    }
+
+    /// O mundo já recebeu tudo do gerador (os minerais e os outros recursos)?
+    public bool HasMinerals() => HasBatch(false) && HasBatch(true);
 
     /// Este recurso veio do gerador de planetas (ou foi aproveitado por ele)?
     public bool IsMineral(long typeId) => _db.Scalar("select 1 from resource_type where id = @0 and mineral is not null", typeId) != null;
@@ -74,17 +89,20 @@ public partial class Registry
         return sums;
     }
 
-    /// Muda quando um lugar entra, sai, anda ou troca de quantidade: ler todos de novo só vale a pena aí.
+    /// Muda quando um lugar entra, sai, anda ou troca de tamanho, ou o que uma pessoa tira muda: ler todos de novo só vale a pena aí.
     public string OccurrenceStamp() =>
-        string.Join("|", _db.Rows("select count(*), total(id), total(id * lat), total(id * lon), total(id * reserve) from resource_occurrence")[0].Select(v => Convert.ToString(v, CultureInfo.InvariantCulture)));
+        string.Join("|", _db.Rows("select count(*), total(id), total(id * lat), total(id * lon), total(id * reserve), total(id * grade), (select total(id * coalesce(per_person, 1)) from resource_type) from resource_occurrence")[0].Select(v => Convert.ToString(v, CultureInfo.InvariantCulture)));
 
     /// Grava as jazidas (o JSON de PlanetGenerator.Deposits), tudo ou nada. "" ou por que não deu.
     /// Um recurso do autor com o mesmo nome é aproveitado: os lugares, a cor e a unidade dele não mudam.
     public string ImportMinerals(string json)
     {
-        if (HasMinerals()) return "este mundo já tem os minerais do gerador";
         using var doc = JsonDocument.Parse(json);
-        var sites = doc.RootElement.EnumerateArray().ToList();
+        var late = MapGoods.Where(m => m.Produce).Select(m => m.Code).ToHashSet();
+        bool hasMinerals = HasBatch(false), hasProduce = HasBatch(true);
+        bool IsProduce(JsonElement s) => late.Contains(s.GetProperty("minerais")[0].GetString()!);
+        var sites = doc.RootElement.EnumerateArray().Where(s => IsProduce(s) ? !hasProduce : !hasMinerals).ToList();
+        if (sites.Count == 0) return "este mundo já tem os recursos do gerador";
         long last = Convert.ToInt64(_db.Scalar("select coalesce((select seq from sqlite_sequence where name = 'resource_occurrence'), 0)"));
         // Áreas e pontos dividem os ids, e o de uma área tem de caber em 2 bytes: sobra espaço para o autor pintar.
         if (last + sites.Sum(s => s.GetProperty("minerais").GetArrayLength()) > ResourcePlan.PreviewBase - 10000)
@@ -94,24 +112,27 @@ public partial class Registry
             var used = sites.SelectMany(s => s.GetProperty("minerais").EnumerateArray().Select(m => m.GetString()!)).ToHashSet();
             var mine = _db.Rows("select id, name, category, unit from resource_type");
             var types = new Dictionary<string, (long Id, double Scale)>();  // Scale: da unidade do gerador para a do recurso (0 = não dá para converter)
-            for (int k = 0; k < PlanetGenerator.Minerals.Length; k++)
+            for (int k = 0; k < MapGoods.Length; k++)
             {
-                var (code, name, group) = PlanetGenerator.Minerals[k];
+                var (code, name, _, category, unit, perPerson, _) = MapGoods[k];
                 if (!used.Contains(code)) continue;
-                string unit = SoldByKilo(group) ? "kg" : "t";
                 var same = mine.Where(r => CultureInfo.InvariantCulture.CompareInfo.Compare(Str(r[1]), name, Loose) == 0).ToList();
-                if (same.FirstOrDefault(r => Str(r[2]) is "" or "mineral") is { } own)
+                if (same.FirstOrDefault(r => Str(r[2]) == "" || Str(r[2]) == category) is { } own)
                 {
                     long id = Convert.ToInt64(own[0]);
-                    _db.Run("update resource_type set mineral = @0, category = 'mineral' where id = @1", code, id);
+                    _db.Run("update resource_type set mineral = @0, category = @2 where id = @1", code, id, Optional(category));
                     types[code] = (id, (unit, Str(own[3])) switch { var (a, b) when a == b => 1, ("t", "kg") => 1000, ("kg", "t") => 0.001, _ => 0 });
                     continue;
                 }
                 // Passos do ângulo de ouro: vizinhos na lista ficam com cores bem diferentes.
-                long rgb = Color.FromHsv(k * 0.618034f % 1f, 0.45f + 0.2f * (k % 3), 0.95f - 0.12f * (k / 3 % 2)).ToRgba32() >> 8;
-                types[code] = (_db.Insert("insert into resource_type(name, category, unit, rgb, per_person, mineral) values (@0, 'mineral', @1, @2, @3, @4)",
-                    same.Count > 0 ? name + " (mineral)" : name, unit, rgb, MinedPerPerson[group], code), 1);
+                long rgb = code == "cristal_azul" ? 0x3A7BFF : Color.FromHsv(k * 0.618034f % 1f, 0.45f + 0.2f * (k % 3), 0.95f - 0.12f * (k / 3 % 2)).ToRgba32() >> 8;
+                types[code] = (_db.Insert("insert into resource_type(name, category, unit, rgb, per_person, mineral) values (@0, @5, @1, @2, @3, @4)",
+                    same.Count > 0 ? $"{name} ({(category == "" ? "natural" : category)})" : name, Optional(unit), rgb, perPerson, code, Optional(category)), 1);
             }
+            if (sites.Any(IsProduce))
+                foreach (var (name, unit, perPerson) in PlanetGenerator.Crafted)
+                    if (!mine.Any(r => CultureInfo.InvariantCulture.CompareInfo.Compare(Str(r[1]), name, Loose) == 0))
+                        _db.Insert("insert into resource_type(name, category, unit, rgb, per_person) values (@0, 'manufatura', @1, @2, @3)", name, unit, 0xB09A80, perPerson);
             foreach (var s in sites)
             {
                 bool rock = s.GetProperty("tipo").GetString() == "rocha";
@@ -119,9 +140,9 @@ public partial class Registry
                 foreach (var m in s.GetProperty("minerais").EnumerateArray())
                 {
                     var (id, scale) = types[m.GetString()!];
-                    var (amount, grade) = MineralAmounts[m.GetString()!];
+                    var (amount, grade) = MineralAmounts.GetValueOrDefault(m.GetString()!);  // o que se renova não tem quantidade
                     _db.Insert("insert into resource_occurrence(type_id, kind, lat, lon, origin, reserve, grade, deposit, size) values (@0, 'ponto', @1, @2, 'importada', @3, @4, @5, @6)",
-                        id, s.GetProperty("lat").GetDouble(), s.GetProperty("lon").GetDouble(), scale == 0 ? null : TwoDigits(amount * size * scale),
+                        id, s.GetProperty("lat").GetDouble(), s.GetProperty("lon").GetDouble(), scale == 0 || amount == 0 ? null : TwoDigits(amount * size * scale),
                         grade == 0 ? null : TwoDigits(rock ? grade * 0.3 : grade), s.GetProperty("nome").GetString(), rock ? OutcropSize : s.GetProperty("porte").GetString());
                 }
             }

@@ -112,27 +112,38 @@ public partial class Registry
 
     // ---- a distribuição ----
 
-    /// Refaz as atividades dos perfis de um povoado com a gente que sobra das à mão, pelo que dá para fazer ali em t. Devolve
-    /// {bem: motivo} dos bens dos perfis que ficaram de fora (para a tela dizer por quê).
-    public Dictionary DistributeWorkers(long settlementId, long t, Terrain terrain, Dictionary layers) =>
-        Distribute(settlementId, t, terrain, Maps(layers));
+    /// Refaz as atividades dos perfis de um povoado com a gente que sobra das à mão (e da comida, se a cidade tem população), pelo que dá
+    /// para fazer ali em t. Devolve {bem: motivo} dos bens dos perfis que ficaram de fora (para a tela dizer por quê).
+    public Dictionary DistributeWorkers(long settlementId, long t, Terrain terrain, Dictionary layers, Territory? biomes) => _db.Tx(() =>
+        Distribute(settlementId, GroundAt(t, terrain, Maps(layers)), PlanCities(t, terrain, biomes).Cities.Find(c => c.Settlement == settlementId)));
 
-    /// DistributeWorkers de todos os povoados que têm perfil ou atividade de perfil (a virada do mês).
-    public void DistributeAll(long t, Terrain terrain, Dictionary layers)
+    /// DistributeWorkers de todas as cidades.
+    public void DistributeAll(long t, Terrain terrain, Dictionary layers, Territory? biomes) => _db.Tx(() =>
     {
-        var maps = Maps(layers);
+        DistributeAll(PlanCities(t, terrain, biomes).Cities, GroundAt(t, terrain, Maps(layers)));
+        return 0;
+    });
+
+    void DistributeAll(List<CityPlan> cities, Ground ground)
+    {
+        var plans = cities.ToDictionary(c => c.Settlement);
         foreach (var r in _db.Rows("select id from settlement where id in (select settlement_id from settlement_profile) or id in (select settlement_id from activity where profile_id is not null)"))
-            Distribute(Convert.ToInt64(r[0]), t, terrain, maps);
+            plans.TryAdd(Convert.ToInt64(r[0]), null!);  // sem população: só os perfis dela
+        foreach (var (id, plan) in plans) Distribute(id, ground, plan);
     }
 
-    Dictionary Distribute(long settlementId, long t, Terrain terrain, System.Collections.Generic.Dictionary<long, Territory> maps)
+    /// plan null = a cidade não tem população em número: toda a gente livre vai para os perfis.
+    Dictionary Distribute(long settlementId, Ground ground, CityPlan? plan)
     {
-        var blocks = GoodBlocksMaps(settlementId, t, terrain, maps);
-        long free = Math.Max(Convert.ToInt64(_db.Scalar("""
+        long auto = plan is { HasProfile: false } ? AutoProfile() : 0;
+        var wanted = _db.Rows("select good_id from profile_good where profile_id = @1 or profile_id in (select profile_id from settlement_profile where settlement_id = @0)", settlementId, auto)
+            .Select(r => Convert.ToInt64(r[0])).ToHashSet();
+        var blocks = GoodBlocks(settlementId, ground, wanted);
+        long free = plan?.Pool ?? Math.Max(Convert.ToInt64(_db.Scalar("""
             select workers - coalesce((select sum(workers) from activity where settlement_id = settlement.id and profile_id is null), 0)
             from settlement where id = @0
             """, settlementId)), 0);
-        var shares = Shares(settlementId, blocks);
+        var shares = Shares(settlementId, blocks, auto);
         var counts = Split(free, shares.Select(x => x.Share).ToList());
         var outside = new Dictionary();
         foreach (var r in _db.Rows("select distinct x.good_id from profile_good x join settlement_profile p on p.profile_id = x.profile_id where p.settlement_id = @0", settlementId))
@@ -164,10 +175,11 @@ public partial class Registry
 
     /// A parte de cada bem possível (0 a 1, somam 1): entre os perfis com algo possível, pelo peso deles; dentro de cada um, pelo
     /// peso dos bens possíveis. Um bem em dois perfis soma as partes e fica com o perfil que deu mais.
-    List<(long Good, long Profile, double Share)> Shares(long settlementId, Dictionary blocks)
+    List<(long Good, long Profile, double Share)> Shares(long settlementId, Dictionary blocks, long auto)
     {
         var profiles = _db.Rows("select profile_id, weight from settlement_profile where settlement_id = @0 order by profile_id", settlementId)
             .Select(r => (Id: Convert.ToInt64(r[0]), Weight: Convert.ToDouble(r[1]))).ToList();
+        if (profiles.Count == 0 && auto != 0) profiles.Add((auto, 1));  // sem perfil, a cidade segue o padrão
         var possible = new System.Collections.Generic.Dictionary<long, List<(long Good, double Weight)>>();
         foreach (var p in profiles)
             possible[p.Id] = _db.Rows("select good_id, weight from profile_good where profile_id = @0 order by good_id", p.Id)
@@ -204,7 +216,7 @@ public partial class Registry
     /// (os nomes dos bens do perfil que dá para produzir ali)}. Uma cidade sem economia é vista com o alcance padrão.
     public Array<Dictionary> ProfilePreview(long profileId, long t, Terrain terrain, Dictionary layers)
     {
-        var maps = Maps(layers);
+        var ground = GroundAt(t, terrain, Maps(layers));
         var goods = _db.Rows("select x.good_id, g.name from profile_good x join resource_type g on g.id = x.good_id where x.profile_id = @0 order by g.name collate nocase", profileId)
             .Select(r => (Id: Convert.ToInt64(r[0]), Name: Str(r[1]))).ToList();
         var result = new Array<Dictionary>();
@@ -212,11 +224,11 @@ public partial class Registry
         {
             long sid = (long)c["settlement_id"];
             Dictionary blocks;
-            if (sid != 0) blocks = GoodBlocksMaps(sid, t, terrain, maps);
+            if (sid != 0) blocks = GoodBlocks(sid, ground);
             else
             {
                 var p = _db.Rows("select lat, lon from place where id = @0", (long)c["place_id"]);
-                blocks = Blocks(Convert.ToDouble(p[0][0]), Convert.ToDouble(p[0][1]), 50, t, terrain, maps);
+                blocks = Blocks(Convert.ToDouble(p[0][0]), Convert.ToDouble(p[0][1]), 50, ground);
             }
             var row = c.Duplicate();
             var names = new Godot.Collections.Array();

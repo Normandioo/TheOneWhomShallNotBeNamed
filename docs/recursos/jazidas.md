@@ -36,6 +36,29 @@ foram lidas. As **quantidades de jazidas, as chances de cada mineral e os limite
 | Fosforito | [USGS](https://pubs.usgs.gov/bul/b1693/html/bull74kl.htm): ressurgência, até ~40° de latitude, sobretudo em costas oeste |
 | Carvão, petróleo e gás | [Bacias sedimentares](https://en.wikipedia.org/wiki/Sedimentary_basin) |
 
+## Os outros recursos (a lista do primeiro Evron)
+
+Código: `scripts/world/PlanetProduce.cs`. Mesma lógica das jazidas: cada tipo de lugar tem um ambiente (Köppen, altura, plano ou encosta,
+rio, costa) e dá os recursos que vivem juntos ali. **Vem do conhecimento geral, sem fonte conferida.**
+
+- **Lavouras:** campo de cereais (trigo, cevada, centeio), arrozal, milharal, roça de altitude (batata), lavoura de terra seca (painço,
+  grão-de-bico, gergelim, lentilha), campo de fibras (linho, cânhamo).
+- **Rios e lagos** (mapas de hidrografia): a tâmara só nasce junto deles; arroz, cana, linho e cânhamo os preferem.
+- **Solo** (mapas de riqueza, permeabilidade e espessura, de 0 a 8): solo rico para trigo, milho e cana (centeio e painço ganham no pobre);
+  solo que segura água para o arroz; que drena para oliva e chá; fundo para batata, linho e cânhamo. Muda onde ficam, não quantos são.
+- **Criações:** pastagem (gado, equinos), estepe (equinos, ovinos, caprinos), pasto de serra (caprinos, ovinos), quintal (suínos, galináceos).
+- **Produtos:** encosta mediterrânea (oliva, açafrão, nozes; também em costa semiárida, porque os planetas gerados quase não têm clima
+  mediterrâneo), oásis (tâmara), mata de incenso, canavial, floresta tropical (madeiras nobres, baunilha), encosta de chá, bosque
+  temperado (mel, nozes, madeiras), amoreiral (seda), costa de âmbar, pesqueiro e banco de pérolas (no mar raso).
+- **Pedras:** arenito e basalto saem nos afloramentos dessas rochas. Gesso é a gipsita, que já existia.
+- **Formações:** vulcões e termas marcam o lugar; não se produzem.
+- **Cristais azuis (mágicos, criação do autor):** vieram num meteoro, por isso não seguem clima nem rocha. Uma cratera com a maior
+  concentração, até 50 lugares numa faixa de ~3.500 km (menores quanto mais longe) e até 40 fragmentos soltos em terra. Não se renovam.
+- **Fabricados, sem lugar no mapa:** vinho, cerveja, óleos, tecidos, couro, corantes, vidro, cerâmica, porcelana, papel/papiro.
+
+O que é vegetal ou animal se renova e não tem quantidade. Cada um dos dois grupos (minerais e outros) entra uma vez só. O sorteio dos
+novos é separado (200 em diante): as jazidas de um planeta não mudam.
+
 ## Rochas com minério
 
 Além das jazidas, há afloramentos pobres a cada ~400 km em toda a terra sem gelo (tabela `OreRocks`). Cada um é a rocha que o mapa
@@ -55,7 +78,8 @@ continuam olhando o centro. O contorno (`Terrain.Outline`) para na margem, entã
 
 ## Quantidades
 
-Cada jazida guarda `quantidade mediana do mineral × tamanho` (tabela `MineralAmounts`, em `RegistryMinerals.cs`), com dois algarismos. As
+Cada jazida guarda `quantidade mediana do mineral × tamanho` (tabela `MineralAmounts`, em `RegistryMinerals.cs`), com dois algarismos. Não é um
+estoque que acaba: diz quanta gente cabe e quão devagar o rendimento cai (`contratos.md`). Só os cristais azuis são contados. As
 medianas foram escolhidas para a soma de um planeta ficar na ordem de grandeza das reservas da Terra; esses totais, os teores típicos e
 quanto uma pessoa tira por mês são de conhecimento geral, sem fonte conferida. Preciosos e gemas em kg, o resto em toneladas.
 

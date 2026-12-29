@@ -58,7 +58,7 @@ scripts/
     generator_controller.gd prévia, tirar sugestão pelo clique, aplicar e descartar
     world_files.gd   exportar e importar o mundo como pasta .world
     ruler.gd         a régua (botão Medir): pontos clicados e a soma dos trechos pela esfera
-    demography_controller.gd a demografia no relógio (calcula cada mês que termina) e recalcular
+    demography_controller.gd o mês do mundo (produção e população juntas) e recalcular
   edit/            comandos de edição: toda mudança é um comando com desfazer e refazer.
     command_stack.gd pilha de desfazer/refazer, limitada a 4% da RAM (48 a 256 MiB); cada comando = nome + objeto com Undo/Redo/Bytes;
                      Batch junta vários num desfazer só; o sinal applied(cmd) avisa quem precisa reler depois de desfazer ou refazer
@@ -150,7 +150,7 @@ docs/calibracao/   calibração dos mapas do Gleba (JSON, PDF e os scripts que a
 - Relevo 3D (Sobreposições): o vertex shader do globo sobe a terra (`relief_3d`), e `PlaceLayer.lift`, as linhas de vento e `GlobeView.pick` acompanham. O terreno e o mar são desenhados em pedaços de 16×16 quadros (`ReliefChunks`), com o mesmo material: cada pedaço fica com um ponto a cada 10, 20, 40 ou 80 km conforme o erro que a malha grossa teria na tela, e a borda encosta no vizinho mais grosso. Nos planetas gerados, `ReliefBed` ajusta só o desenho: o chão sob os rios só desce até a foz e os lagos ficam planos. Os blocos de alta resolução somem enquanto ligado. A rosa dos ventos (`scripts/ui/compass_rose.gd`) mostra o norte e volta a ele.
 - `PlanetGeology.cs` (fase 4) deriva biomas, rochas, províncias, vulcanismo, solos e vegetação das placas, da altitude e do clima, nas cores dos mapas do Gleba. Não mexe na altitude.
 - Desde a versão 5 do gerador há cordilheiras de sub-placa (`Stream` 8), arquipélagos (`Stream` 9) e bacias escavadas depois da erosão para os lagos (`Stream` 10). Mundos de versões anteriores não têm essas serras no relevo, e a geologia refeita neles as ignora. shortcut: as ilhas de ponto quente não ganham rocha vulcânica; marcar quando os recursos precisarem.
-- `PlanetMinerals.cs` calcula as jazidas de um mundo pronto (69 minerais em 25 tipos) e as rochas com minério espalhadas pela terra (regras em `docs/recursos/jazidas.md`). `RegistryMinerals.cs` as grava como pontos de recurso (origem `importada`), uma vez só: num planeta novo, na primeira abertura (`minerais.pendente`); num já criado, pelo botão da janela Recursos, que Ctrl+Z desfaz. shortcut: o modo Recursos desenha até 400 lugares, os maiores primeiro.
+- `PlanetMinerals.cs` calcula as jazidas de um mundo pronto (69 minerais em 25 tipos) e, com `PlanetProduce.cs`, lavouras, criações e outros recursos, e as rochas com minério espalhadas pela terra (regras em `docs/recursos/jazidas.md`). `RegistryMinerals.cs` as grava como pontos de recurso (origem `importada`), uma vez só: num planeta novo, na primeira abertura (`minerais.pendente`); num já criado, pelo botão da janela Recursos, que Ctrl+Z desfaz. shortcut: o modo Recursos desenha até 400 lugares, os maiores primeiro.
 - `planet_writer.gd` grava o mundo, para o comando `gerar_planeta.gd` e para a janela Mundo → Abrir outro mundo → Criar planeta (`planet_dialog.gd`, numa thread, com prévia e cancelar).
 - A exportação `.world` de um planeta leva os mapas em `maps/` (formato 3); importar cria um mundo novo, sem trocar o aberto.
 - Ainda não: exportar esses mundos pelo menu (a pasta `.world` não leva os mapas) e raio diferente de 6.371 km.
@@ -392,9 +392,9 @@ e o raciocínio de cada método estão em `docs/alternativas-fronteiras.md`.
 - **Banco:** `settlement`, `resource_type.per_person` e `.renewable`, `profile` +
   `profile_good` + `settlement_profile`, `activity` (bem + pessoas; `profile_id` nulo = posta à mão), `stock_movement` (o histórico do
   estoque), `production_run` (os meses feitos) e `production_result` (o que cada atividade fez e por quê).
-  `resource_occurrence.reserve` é a quantidade do autor.
-- **Cálculo:** `RegistryProfiles.Distribute` reparte a gente entre os bens possíveis; `RegistryProduction.RunMonth` produz pessoas ×
-  `per_person`, limitado pela reserva só no que não se renova, na mesma transação em que registra o mês.
+  `resource_occurrence.reserve` é o tamanho da jazida: diz quanta gente cabe nela (nos cristais azuis, a quantidade que há).
+- **Cálculo:** `RegistryProfiles.Distribute` reparte a gente entre os bens possíveis; `RegistryProduction.Produce` produz pessoas ×
+  `per_person`; no que não se renova, vezes o rendimento da jazida, que cai com gente demais e com o que já saiu, na mesma transação em que registra o mês.
 - **Receitas:** saíram na migração `NoRecipesMigration`, que converte perfis e atividades para bens.
 - **Tela:** botão "Economia" (`ui/settlement_panel.gd` + `app/production_controller.gd`, que também é o módulo do relógio): lista das
   cidades (também se abre pela ficha do país e pelo clique na cidade no globo), a cidade numa página só, produzir um bem à mão, perfis e aplicar em lote, totais por país e demografia. A quantidade de cada
@@ -549,31 +549,44 @@ godot --path . -s tests/demo_janelas.gd                                         
 - Teste: `history_suite` (com a cena; avança o relógio, por isso roda por último): relevo, território e lagos por data, o A06 inteiro
   (governo, população e relevo em datas distintas) e fechar e reabrir o banco.
 
-## Demografia (E4, migração 28)
+## O mês do mundo: produção e população (migrações 34 a 36)
 
-- **Modelo** (`RegistryDemography.cs`, `demografia-1`): a cada mês, cada cidade (lugar `assentamento`) com população em número:
-  nascimentos = P·natalidade/12; mortes = P·mortalidade/12; aglomeração = P·(natalidade − mortalidade)/12·P/teto; fome =
-  P·mortalidade por fome/12·(parte da comida que faltou). Teto = densidade × fator do bioma no ponto da cidade (camada `bioma`) × área do
-  círculo de alcance. Sem migração entre cidades nem faixas etárias.
-- **Parâmetros** (`demography_param`): taxas, densidade, alcance, bem de comida (0 = sem comida), comida por pessoa e um fator por bioma;
-  os não gravados valem o padrão do código. Mudar um parâmetro não refaz os meses já calculados.
-- **Comida:** com um bem escolhido e a cidade com atividade ou estoque, o mês come do estoque (`stock_movement`, consumo, nota `demografia`) depois da
-  produção do mês (o módulo se registra depois dela); o que faltar vira fome.
+Plano e etapas: `docs/recursos/plano-producao-populacao.md`. Valem as etapas 1 e 3; ingredientes e cultura vêm depois.
+
+- **Comércio** (`RegistryTrade.cs`, tabela `trade`, v35): `PlanTrade` acerta as trocas de comida antes da produção, porque quem vende planta a
+  mais; `SettleTrade` grava quem mandou o quê e o pagamento em minério. No estoque, a comida trocada entra na linha única do mês. As rotas do mês
+  mostrado saem de `TradeRoutes` e são desenhadas por `PlaceLayer.show_routes`.
+- **Moeda** (`RegistryMoney.cs`, v36): `SettleTrade` devolve as rações vendidas sem minério em troca e `MintSales` as grava como dinheiro em
+  `money_month`, com o país e a escolha dele (`money_policy`, com data) daquele mês. Os saldos são somas de `money_month` e `treasury_entry`; por isso
+  `Prune` não toca neles. A tela é o cartão `money_card.gd`, na ficha do país.
+- **Uma transação por mês** (`Registry.RunWorldMonth`, em `RegistryEconomy.cs`; motores `producao-4` e `demografia-2`): trabalho → produção →
+  comércio → consumo → população. Só entram cidades com população em número; nas outras rodam só as atividades delas.
+- **Terra** (`FillLand`): cada pixel ao alcance (`settlement.reach_km`) é da cidade mais perto; soma área × densidade × fator do bioma (mar e
+  lagos têm fator próprio). A colheita rende menos por camponês conforme a terra enche (`Harvest`). Não há teto de população: falta comida.
+- **Trabalho** (`PlanCities`, `Distribute`): atividades à mão ficam; depois os camponeses bastantes para comer e guardar; o resto se divide entre
+  serviços e os perfis da cidade. Sem perfil, uma parte pequena vai para o perfil "Mineração das cidades", criado uma vez e editável.
+- **Comida:** bem reservado `good_id = 0` (1 ração = 1 pessoa por mês), fora do catálogo. `comida_bem` cobre a falta, se escolhido.
+- **População** (`LiveMonth`): nascimentos = P·natalidade/12·(parte da comida que houve); mortes = P·mortalidade/12; fome = P·mortalidade por
+  fome/12·(parte que faltou). `population_group` guarda a gente por ocupação (cultura e religião vazias = desconhecidas, sem efeito ainda).
+- **Tabelas:** `city_month` (trabalho e comida), `population_group`, `regrowth` (renovação por mês, para desfazer) e `stock_balance` (saldo de
+  hoje, mantido por gatilhos; o de uma data desconta o que veio depois). Detalhes ficam dois anos (`Prune`).
+- **Parâmetros** (`demography_param`): os não gravados valem o padrão do código. Mudar um não refaz os meses já calculados.
 - **Semente:** a fração de cada número vira 0 ou 1 pessoa por um sorteio SplitMix64 de (semente do mundo + mês + cidade); a semente é
   `WorldClock.derived_seed("demografia")` e a versão vai para `clock.models`. Mesma semente e versão = mesmos números.
-- **Resultado:** a estimativa exata da cidade no fim do mês (fonte `demografia`) e o registro do mês (`demography_run`, `demography_result`)
-  com antes, cada parcela, depois, teto e a explicação em texto.
+- **Resultado:** a estimativa exata da cidade no fim do mês (fonte `demografia`) e o registro (`demography_run`, `demography_result`).
+  `CityReport` diz em frases o que houve (ainda sem tela).
 - **Fixação (A09):** uma estimativa do autor (outra fonte) dentro do mês prevalece; o modelo registra o que daria (`fixado`).
   **Desatualizado:** o ponto de partida mudou depois do cálculo, ou há agora uma fixação no mês (`DemographyStale`).
-  **Recalcular** (`DemographyController.recompute`): `ResetDemography` apaga do mês em diante as estimativas geradas, o consumo e os
-  registros, e o controlador refaz mês a mês até o presente (o calendário é do GDScript).
-- **Relógio:** `demography_controller.gd` é módulo do relógio (passo de 1 dia; calcula na meia-noite do dia 1). Os meses não têm desfazer:
+  **Recalcular** (`DemographyController.recompute`): `ResetWorld` apaga do mês em diante produção, consumo, renovação e população, e o
+  controlador refaz mês a mês até o presente (o calendário é do GDScript). Valem as escolhas de hoje (perfis, atividades). Intervenções e
+  números do autor ficam; meses dos motores antigos não são refeitos.
+- **Relógio:** `production_controller.gd` é o módulo (passo de 1 dia; calcula na meia-noite do dia 1, por `DemographyController.run_month`). Os meses não têm desfazer:
   são histórico, como a produção.
 - **Tela:** Economia → Demografia (`settlement_panel.gd`, tela `demografia`; o `production_controller` a preenche): cada cidade com a
   população na data mostrada e o último mês, com "Por quê?" (a explicação gravada); o aviso de desatualizado com "Recalcular desde
   então"; e, recolhidos, os parâmetros (o bem de comida num menu). Mudar um parâmetro tem desfazer (pelos gatilhos dos cadastros).
   Tutorial: o passo "Demografia" no tutorial da economia.
-- Testes: `demography_suite` (sem cena: conta, repetição, fixação, desatualizado, comida, parâmetros) e `history_suite` (o mês pelo relógio
+- Testes: `demography_suite` (sem cena: comida, terra dividida, minas, grupos, repetição, fixação, desatualizado, mundo antigo) e `history_suite` (o mês pelo relógio
   e a tela, com a captura `demografia`).
 
 ## Calendário e relógio (etapas 1 a 3 do plano `Plano_Calendario_e_Mapas_Dinamicos_Evron.pdf`)

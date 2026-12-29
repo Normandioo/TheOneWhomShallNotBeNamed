@@ -65,6 +65,7 @@ signal city_created(name: String, count: String)  # uma cidade nova no ponto fix
 const EntityPicker = preload("res://scripts/ui/entity_picker.gd")
 const DivisionNamePicker = preload("res://scripts/ui/division_name_picker.gd")
 const DiplomacyCard = preload("res://scripts/ui/diplomacy_card.gd")
+const MoneyCard = preload("res://scripts/ui/money_card.gd")
 const SheetOverview = preload("res://scripts/ui/sheet_overview.gd")
 const DataTable = preload("res://scripts/ui/data_table.gd")
 const WIDTH := 380
@@ -116,6 +117,8 @@ var _division_rows: Array = []     # [{id, name, label, parent, area, population
 var _scroll: ScrollContainer
 var _page: VBoxContainer
 var overview: SheetOverview
+var money_card: MoneyCard     # o cartão "Moeda e impostos", com a janela de governo de um país aberta
+var currencies := Callable()  # func() -> Array: as moedas do mundo (Registry.Currencies)
 var page_windows := {}       # página -> o painel que o Main registra como janela solta
 var _scrolls := {}           # página -> a rolagem dentro da janela dela
 var _builders := {}          # página -> quem monta o conteúdo dela (só as que este cadastro tem)
@@ -133,6 +136,8 @@ var _sheet := {}
 var _fields := {}          # código -> {row, state, editor, type, last_state, last_value}
 var _add_menu: OptionButton
 var _types: Array = []     # tipos de vínculo que esta ficha pode criar
+signal money_policy_set(mode: String, currency: int, new_name: String, tax: float, share: float, for_world: bool)
+signal treasury_adjusted(currency: int, amount: String, direction: float, note: String)
 signal page_changed(page: String)       # a janela de uma página foi pedida (abriu ou vem para a frente)
 signal page_tutorial_requested(page: String)  # o "?" da janela de uma página
 signal window_requested(target: String)  # as tabelas do mundo filtradas neste país: SheetOverview.CITIES ou CHRONICLE
@@ -372,6 +377,7 @@ func show_sheet(sheet: Dictionary, link_types: Array, calendars := {}, geo := {}
 			if covered:
 				_build_hierarchy()
 			_build_diplomacy()
+			_build_money()
 			_build_links(),
 	}
 	if covered:
@@ -1348,6 +1354,18 @@ func _build_diplomacy() -> void:
 	diplomacy_card.note_requested.connect(func() -> void: relation_noted.emit())
 	diplomacy_card.entity_opened.connect(func(id: int) -> void: open_entity.emit(id))
 	_card("Diplomacia").add_child(diplomacy_card)
+
+
+func _build_money() -> void:
+	money_card = null
+	if _sheet.get("money", {}).is_empty():
+		return
+	money_card = MoneyCard.new(_sheet.money, currencies.call() if currencies.is_valid() else [])
+	money_card.policy_set.connect(func(mode: String, currency: int, new_name: String, tax: float, share: float, for_world: bool) -> void:
+		money_policy_set.emit(mode, currency, new_name, tax, share, for_world))
+	money_card.treasury_adjusted.connect(func(currency: int, amount: String, direction: float, note: String) -> void:
+		treasury_adjusted.emit(currency, amount, direction, note))
+	_card("Moeda e impostos").add_child(money_card)
 
 
 func _build_links() -> void:

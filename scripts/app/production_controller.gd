@@ -1,10 +1,12 @@
 extends RefCounted
-## A produção na tela e no tempo. É um módulo do relógio (step_seconds e on_step): na virada de cada mês do calendário, processa o mês
-## que terminou (Registry.RunMonth). Também liga o painel dos povoados ao Registry. Quem calcula e grava é o Registry.
+## A economia na tela e no tempo. É um módulo do relógio (step_seconds e on_step): na virada de cada mês do calendário, processa o mês que
+## terminou, produção e população juntas (Registry.RunWorldMonth, pelo DemographyController). Também liga o painel dos povoados ao Registry. Quem calcula e grava é o Registry.
 
 const Calendar = preload("res://scripts/world/calendar.gd")
 const EvronGeo = preload("res://scripts/data/evron_geo.gd")
 const TerritoryEditor = preload("res://scripts/app/territory_editor.gd")
+
+const MAX_ROUTES := 60  # na lista, só as maiores rotas: com milhares de cidades o mapa viraria um novelo
 
 signal changed  # os povoados foram relidos: alguma cidade pode ter nascido, mudado ou sumido
 signal month_processed(end: int)
@@ -22,6 +24,7 @@ var create_good := Callable()  # func(nome) -> id: o resource_controller cria o 
 var settlement_id := 0
 var _profile_open := 0         # o perfil aberto no catálogo
 var _outside := {}             # os bens dos perfis do povoado aberto que ficaram de fora: {bem: motivo}
+var _queued := false               # há um refresh_soon marcado
 var _waiting := ""        # "" | "create" | "move"
 var pending_dir := Vector3.ZERO  # o ponto marcado para a cidade nova (ZERO = nenhum): o Main desenha o marcador
 
@@ -79,7 +82,7 @@ func setup(domain_hub, settlement_panel, settlement_layer, world_terrain, territ
 	panel.world_share_set.connect(func(pct: float) -> void:
 		hub.registry.SetWorldWorkShare(pct)
 		hub.registry.SyncCityEconomies(clock.now)
-		hub.registry.DistributeAll(clock.shown(), terrain, _layers())
+		hub.registry.DistributeAll(clock.shown(), terrain, layers(), demography.biomes())
 		refresh.call_deferred())
 	panel.follow_world_requested.connect(func() -> void:
 		hub.registry.FollowWorldShare(settlement_id)
@@ -187,25 +190,19 @@ func on_step(t: int) -> void:
 	var d := Calendar.from_seconds(t)
 	if d.day != 1 or d.hour != 0 or d.minute != 0 or d.second != 0:
 		return
-	var start := Calendar.add_months(t, -1)
-	var layers := _layers()
-	if not hub.registry.MonthDone(t):
-		hub.registry.SyncCityEconomies(start)  # cidades novas e população do começo do mês
-		hub.registry.DistributeAll(start, terrain, layers)  # os perfis olham o que dá para fazer no começo do mês
-	var done = hub.registry.RunMonth(start, t, terrain, layers)
-	if done != null and done.ran:
+	if demography.run_month(Calendar.add_months(t, -1), t):
 		month_processed.emit(t)
-		refresh()
+		demography.month_processed.emit(t)  # também relê esta tela
 
 
 ## As camadas pintadas dos bens extraídos: {bem: camada}, para achar as áreas ao alcance.
-func _layers() -> Dictionary:
-	var layers := {}
+func layers() -> Dictionary:
+	var maps := {}
 	for good in hub.registry.ExtractedGoods():
 		var map = territories.layer(TerritoryEditor.RESOURCE + str(good)) if territories != null else null
 		if map != null:
-			layers[good] = map
-	return layers
+			maps[good] = map
+	return maps
 
 
 # --- tela --------------------------------------------------------------------------------------------------------
@@ -236,7 +233,7 @@ func refresh() -> void:
 			panel.show_profiles(hub.registry.Profiles(), _profile_open)
 			_profile_open = panel.profile_id
 		elif screen == "aplicar":
-			panel.show_apply(hub.registry.ProfilePreview(_profile_open, shown, terrain, _layers()))
+			panel.show_apply(hub.registry.ProfilePreview(_profile_open, shown, terrain, layers()))
 		elif settlement_id != 0 and screen in ["povoado", "atividade"]:
 			var place := _settlement(rows)
 			var acts: Array = hub.registry.Activities(settlement_id)
@@ -249,7 +246,7 @@ func refresh() -> void:
 			panel.show_place(place, acts, hub.registry.StockAt(settlement_id, shown), Calendar.format(shown, false))
 			panel.show_place_profiles(hub.registry.SettlementProfiles(settlement_id), hub.registry.Profiles(), _outside)
 			if screen == "atividade":
-				panel.show_picker(hub.registry.GoodBlocks(settlement_id, shown, terrain, _layers()))
+				panel.show_picker(hub.registry.GoodBlocks(settlement_id, shown, terrain, layers()))
 		elif screen == "totais":
 			var countries = territories.layer("pais") if territories != null else null
 			if countries != null:
@@ -257,24 +254,40 @@ func refresh() -> void:
 		elif screen == "demografia":
 			var cities: Array = hub.registry.Cities(shown)
 			for c in cities:
-				var past: Array = hub.registry.DemographyHistory(int(c.place_id)).filter(func(h): return int(h.month_end) <= shown)
-				c["last"] = past[0] if not past.is_empty() else {}
+				c["last"] = hub.registry.DemographyLast(int(c.place_id), shown)
 			panel.show_demography(cities, hub.registry.DemographyParams(), hub.registry.DemographyStale())
+	# As rotas do último mês: as da cidade aberta, ou as maiores do mundo na lista.
+	var routes: Array = []
+	if panel.visible and settlement_id != 0:
+		routes = hub.registry.TradeRoutes(shown, int(_settlement(rows).get("place_id", 0)), 0)
+	elif panel.visible and panel.current_screen() == "lista":
+		routes = hub.registry.TradeRoutes(shown, 0, MAX_ROUTES)
+	panel.show_trade(routes, settlement_id)
+	layer.show_routes(routes)
 	layer.show_items([] if not panel.visible else rows.map(func(s): return {"place_id": int(s.id), "lat": s.lat, "lon": s.lon,
 		"radius_km": 0.0, "color": Color.WHITE if int(s.id) == settlement_id else Color(0.95, 0.85, 0.65), "label": "⌂ " + s.name}))
+
+
+## Relê a tela uma vez só no fim do quadro: um avanço de vários meses processa todos de uma vez.
+func refresh_soon() -> void:
+	if not _queued:
+		_queued = true
+		(func() -> void:
+			_queued = false
+			refresh()).call_deferred()
 
 
 ## Refaz a gente dos perfis do povoado aberto (depois de qualquer mudança nele) e guarda o que ficou de fora, para a tela.
 func _redistribute() -> void:
 	if settlement_id == 0:
 		return
-	var outside = hub.registry.DistributeWorkers(settlement_id, clock.shown(), terrain, _layers())
+	var outside = hub.registry.DistributeWorkers(settlement_id, clock.shown(), terrain, layers(), demography.biomes())
 	_outside = outside if outside != null else {}
 
 
 ## Um perfil mudou: todos os povoados que o usam se refazem.
 func _redistribute_all() -> void:
-	hub.registry.DistributeAll(clock.shown(), terrain, _layers())
+	hub.registry.DistributeAll(clock.shown(), terrain, layers(), demography.biomes())
 	_redistribute()
 
 
@@ -315,7 +328,7 @@ func _apply_profile(profile: int, settlements: Array) -> void:
 	for s in settlements:
 		var current: Array = Array(hub.registry.SettlementProfiles(int(s))).filter(func(p): return int(p.profile_id) == profile)
 		hub.registry.SetSettlementProfile(int(s), profile, float(current[0].weight) if not current.is_empty() else 1.0)
-	hub.registry.DistributeAll(clock.shown(), terrain, _layers())
+	hub.registry.DistributeAll(clock.shown(), terrain, layers(), demography.biomes())
 	panel.show_screen("perfis")
 	refresh()
 	panel.show_message("%s: aplicada a %d %s." % [panel._profile(profile).get("name", "Atividade econômica"), settlements.size(), "cidade" if settlements.size() == 1 else "cidades"])

@@ -30,7 +30,7 @@ signal occurrence_saved(name: String, note: String)
 signal move_requested                      # o próximo clique no globo leva o ponto escolhido para lá
 signal duplicate_requested
 signal why_requested                       # "Por que aqui?" de uma sugestão aplicada
-signal reserve_saved(text: String)         # a quantidade da ocorrência ("" = desconhecida)
+signal reserve_saved(text: String)         # quanta gente cabe na ocorrência, ou a quantidade do que é contado ("" = desconhecido)
 signal fixed_toggled(on: bool)             # proteger uma sugestão gerada
 signal profile_requested(index: int)       # criar o recurso de um perfil
 signal preview_all_requested
@@ -45,7 +45,7 @@ const WIDTH := 320
 const CATEGORIES := [["mineral", "Minerais"], ["vegetal", "Vegetação"], ["animal", "Animal"], ["manufatura", "Manufatura"]]
 const UNITS := ["kg", "t", "m³", "L", "ha", "km²", "unidade", "cabeça", "kcal"]
 const ACCESS := [["", "Acesso não informado"], ["facil", "Acesso fácil"], ["medio", "Acesso médio"], ["dificil", "Acesso difícil"]]
-const POLICIES := [["normal", "A extração gasta a reserva"], ["reposicao", "Reposta pelo autor (magia): não acaba"], ["bloqueada", "Bloqueada: ninguém extrai"]]
+const POLICIES := [["normal", "Rende menos quanto mais se tira"], ["reposicao", "Reposta pelo autor (magia): não se gasta"], ["bloqueada", "Bloqueada: ninguém extrai"]]
 const RIGHTS := [["controle", "Controle"], ["acesso", "Acesso"], ["exploracao", "Exploração"]]
 const ALL_CATEGORIES := "Todas as categorias"
 const SIZES := ["rocha comum", "pequena", "média", "grande", "gigante"]  # o porte de uma jazida, do menor ao maior
@@ -119,7 +119,10 @@ var _made := false               # o recurso na tela é Manufatura sem lugar no 
 var occurrence_box: VBoxContainer
 var _detail: PanelContainer      # o cartão do lugar escolhido, embaixo da tabela
 var more_toggle: Button          # "Mais opções": o que se usa pouco
+var _reserve_label: Label
 var _reserve_unit: Label
+var _unit := ""
+var _limited := false
 var _dot: TextureRect            # o ícone da categoria, na cor do recurso, no cabeçalho
 var _tabs_bar: HBoxContainer     # a barra das antigas abas: escondida (as páginas viraram subtelas)
 var _footer_slot: PanelContainer # Descartar e Aplicar, fora da rolagem
@@ -229,9 +232,9 @@ func _build_list(box: VBoxContainer) -> void:
 	browse_box.add_child(country_toggle)
 	country_line.hide()
 	country_toggle.hide()
-	minerals_button = _button(browse_box, "Pôr os minerais deste planeta", func() -> void: minerals_requested.emit())
+	minerals_button = _button(browse_box, "Pôr os recursos deste planeta", func() -> void: minerals_requested.emit())
 	minerals_button.icon = UiIcons.get_icon("resources", 16)
-	minerals_button.tooltip_text = "Jazidas e rochas com minério, nos lugares em que a geologia deste planeta as formaria. O que já é seu não muda."
+	minerals_button.tooltip_text = "Jazidas, lavouras, criações e o resto, nos lugares em que a geologia e o clima deste planeta os dariam. O que já é seu não muda."
 	minerals_button.hide()
 	var filters := _row(browse_box)
 	query = _edit(filters, "Buscar recurso")
@@ -264,7 +267,7 @@ func _build_list(box: VBoxContainer) -> void:
 		{"key": "category", "title": "Categoria", "width": 188, "text": func(t): return t.category},
 		{"key": "count", "title": "Locais", "width": 92, "number": true, "text": func(t): return t.state},
 		{"key": "area", "title": "Área", "width": 116, "number": true, "text": func(t): return t.area_text},
-		{"key": "reserve", "title": "Quantidade", "width": 112, "number": true, "text": func(t): return t.amount},
+		{"key": "reserve", "title": "Gente que cabe", "width": 124, "number": true, "text": func(t): return t.amount},
 	], [], "category")
 	types.custom_minimum_size.y = 260
 	types.row_selected.connect(func(id: int) -> void: type_chosen.emit(id))
@@ -453,8 +456,8 @@ func _build_type(box: VBoxContainer) -> void:
 		{"key": "country", "title": "País", "width": 84, "text": func(o): return "—" if o.country == null else o.country},
 		{"key": "size", "title": "Tamanho", "width": 104, "number": true, "text": func(o): return o.size_text},
 		{"key": "area", "title": "Área", "width": 108, "number": true, "text": func(o): return o.area_text},
-		{"key": "reserve", "title": "Quantidade", "width": 116, "number": true, "text": func(o): return o.amount},
-	], [{"key": "map", "icon": "place", "tip": "Ver no mapa"}], "reserve", true)
+		{"key": "reserve", "title": "Por pessoa", "width": 116, "number": true, "text": func(o): return o.amount},
+	], [{"key": "map", "icon": "place", "tip": "Ver no mapa"}], "size", true)
 	occurrences.custom_minimum_size.y = 200
 	occurrences.row_selected.connect(func(id: int) -> void: occurrence_chosen.emit(id))
 	occurrences.row_action.connect(func(id: int, _key: String) -> void:
@@ -469,12 +472,10 @@ func _build_type(box: VBoxContainer) -> void:
 	map_page.add_child(_detail)
 	occurrence_box = _column(_detail)
 	var reserve_row := _row(occurrence_box)
-	var amount_label := Label.new()
-	amount_label.text = "Quantidade"
-	reserve_row.add_child(amount_label)
-	reserve_edit = _edit(reserve_row, "não informada")
+	_reserve_label = Label.new()
+	reserve_row.add_child(_reserve_label)
+	reserve_edit = _edit(reserve_row, "não informado")
 	reserve_edit.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	reserve_edit.tooltip_text = "Quanto há neste lugar, na unidade do recurso. Num recurso que não se renova, sem quantidade as cidades não produzem dele."
 	_reserve_unit = Label.new()
 	reserve_row.add_child(_reserve_unit)
 	_button(reserve_row, "Salvar", func() -> void: reserve_saved.emit(reserve_edit.text))
@@ -556,7 +557,7 @@ func _build_edit(page: VBoxContainer) -> void:
 	unit_other.accessibility_name = "Qual unidade"
 	page.add_child(unit_other)
 	type_unit.item_selected.connect(func(i: int) -> void: unit_other.visible = i == type_unit.item_count - 1)
-	_note(page, "Produção, estoques e quantidades usam só esta unidade.").modulate = Color(1, 1, 1, 0.7)
+	_note(page, "Produção e estoques usam só esta unidade.").modulate = Color(1, 1, 1, 0.7)
 
 	_section_title(page, "Na economia")
 	type_per_person = LineEdit.new()
@@ -564,7 +565,7 @@ func _build_edit(page: VBoxContainer) -> void:
 	_field(page, "Cada pessoa produz por mês", type_per_person)
 	type_renewable = CheckBox.new()
 	type_renewable.text = "Renovável: nunca acaba"
-	type_renewable.tooltip_text = "Renovável precisa estar no mapa perto da cidade, mas não gasta quantidade. Sem marcar, cada lugar precisa de quantidade e a produção a gasta."
+	type_renewable.tooltip_text = "Renovável precisa estar no mapa perto da cidade, mas não se gasta. Sem marcar, cada lugar precisa dizer quanta gente cabe nele e rende menos quanto mais se tira."
 	page.add_child(type_renewable)
 
 	var save := _button(page, "Salvar alterações", func() -> void:
@@ -702,10 +703,10 @@ func _show_types_table() -> void:
 	totals.visible = not _types_rows.is_empty()
 
 
-## A categoria que a tabela mostra: a do mineral (Metais comuns, Gemas…) ou a geral.
+## A categoria que a tabela mostra: o grupo do que veio do gerador (Metais comuns, Agricultura…) ou a geral.
 static func label_of(t: Dictionary) -> String:
 	var group := String(t.get("group", ""))
-	return group if group != "" and t.category == "mineral" else _category_label(_category_of(t))
+	return group if group != "" else _category_label(_category_of(t))
 
 
 ## A categoria conhecida do recurso ("" = sem categoria).
@@ -727,18 +728,29 @@ func _type_row(t: Dictionary) -> Dictionary:
 	if count == 0:
 		var profiles := int(t.get("profiles", 0))
 		state = "fora do mapa" if t.category != "manufatura" else "sem atividade" if profiles == 0 else "%d ativ." % profiles
-	var reserve := float(t.get("reserve", NAN))
+	var limited := bool(t.get("limited", false))
+	var reserve := float(t.get("reserve" if limited else "workers", NAN))
 	var area := float(t.get("area_km2", 0.0))
 	return {"id": int(t.id), "name": String(t.name), "category": label_of(t), "count": count, "state": state, "color": _color(t.rgb),
 		"area": area if area > 0.0 else null, "area_text": "%s km²" % GeneratorPanel.short_number(area) if area > 0.0 else "—",
-		"reserve": null if is_nan(reserve) else reserve * (1000.0 if t.unit == "t" else 1.0),  # t e kg na mesma escala, para ordenar
-		"amount": "renovável" if t.get("renewable", false) and count > 0 else _amount(reserve, t.unit)}
+		"reserve": null if is_nan(reserve) else reserve,
+		"amount": "renovável" if t.get("renewable", false) and count > 0 else "—" if is_nan(reserve) else _amount(reserve, t.unit) if limited \
+			else GeneratorPanel.short_number(reserve)}
 
 
-## "3,2 milhões t": o bastante para comparar lugares; o número inteiro fica no cartão do lugar.
+## "cabem 3.200 pessoas".
+static func fits(workers: float) -> String:
+	return "cabe menos de 1 pessoa" if workers < 1.0 else "cabe 1 pessoa" if workers < 1.5 else "cabem %s pessoas" % GeneratorPanel.short_number(workers)
+
+
+## "3,2 milhões t": o bastante para comparar lugares.
 static func _amount(v: float, unit: String) -> String:
 	if is_nan(v):
 		return "—"
+	var smaller := {"t": "kg", "kg": "g"}
+	while v > 0.0 and v < 1.0 and smaller.has(unit):
+		v *= 1000.0
+		unit = smaller[unit]
 	return ((_plain(v) if v < 10.0 else GeneratorPanel.short_number(v)) + " " + unit).strip_edges()
 
 
@@ -767,7 +779,12 @@ func show_type(t: Dictionary) -> void:
 		_dot.texture = UiIcons.get_icon(CATEGORY_ICON.get(_category_of(t), "resources"), 20)
 		_dot.modulate = UiKit.on_light(_color(t.rgb))
 		tab_buttons[TAB_MAP].text = "Produção" if _made else "%s · %d" % [TABS[TAB_MAP], int(t.get("count", 0))]
-		_reserve_unit.text = String(t.unit)
+		_unit = String(t.unit)
+		_limited = bool(t.get("limited", false))
+		_reserve_label.text = "Quantidade" if _limited else "Cabem"
+		_reserve_unit.text = _unit if _limited else "pessoas"
+		reserve_edit.tooltip_text = "Quanto há neste lugar: este recurso acaba." if _limited else "Quanta gente trabalha neste lugar sem atrapalhar uma à outra. Vazio, as cidades não produzem dele."
+		occurrences.set_title("reserve", "Quantidade" if _limited else "Por pessoa")
 		var count := int(t.get("count", 0))
 		subtitle.text = " · ".join([label_of(t) if not _made else "Fabricado"] +
 			([] if t.unit == "" else ["em %s" % t.unit]) +
@@ -807,16 +824,16 @@ func show_occurrences(rows: Array, selected: int) -> void:
 	_place_rows = []
 	var counts := {}  # "Área 1, Área 2…" na ordem de criação: o número interno não diz nada ao autor
 	for o in rows:
-		var what := "Área" if o.kind == "area" else "Ponto" if o.deposit == "" else "Rocha" if o.size == SIZES[0] else "Jazida"
+		var what := "Área" if o.kind == "area" else "Ponto" if o.deposit == "" else "Rocha" if o.size == SIZES[0] else "Lugar" if _renewable or _unit == "" else "Jazida"
 		counts[what] = counts.get(what, 0) + 1
-		var reserve := float(o.get("reserve", NAN))
+		var reserve := float(o.get("left" if _limited else "yield", NAN))
 		var area := float(o.get("area_km2", 0.0))
 		_place_rows.append({"id": int(o.id), "name": o.name if o.name != "" else "%s %d" % [what, counts[what]], "country": o.get("country"),
 			"kind": o.deposit if o.deposit != "" else what + ("" if o.origin != "gerada" else " protegida" if o.fixed else " sugerida"),
 			"size": SIZES.find(o.size) if o.deposit != "" else null, "size_text": o.size if o.deposit != "" else "—",
 			"area": area if area > 0.0 else null, "area_text": "%s km²" % _thousands(roundi(area)) if area > 0.0 else "sem pintura" if o.kind == "area" else "—",
 			"reserve": null if is_nan(reserve) else reserve,
-			"amount": "renovável" if _renewable else "sem quantidade" if is_nan(reserve) else _amount(reserve, _reserve_unit.text)})
+			"amount": "renovável" if _renewable else "—" if is_nan(reserve) else _amount(reserve, _unit)})
 	occurrence_filter.visible = rows.size() > 8
 	if not occurrence_filter.visible:
 		occurrence_filter.text = ""
@@ -859,10 +876,16 @@ func show_occurrence(o: Dictionary) -> void:
 	fixed_check.visible = o.origin == "gerada"
 	fixed_check.set_pressed_no_signal(o.fixed)
 	var reserve: Dictionary = o.get("reserve_info", {})
-	reserve_edit.text = "" if reserve.is_empty() or is_nan(reserve.reserve) else _plain(reserve.reserve)
-	reserve_line.visible = not reserve.is_empty() and not is_nan(reserve.reserve) and reserve.extracted > 0.0
-	if reserve_line.visible:
-		reserve_line.text = "Restam %s de %s (%s já extraídos)." % [_plain(reserve.left), _plain(reserve.reserve), _plain(reserve.extracted)]
+	var known: bool = not reserve.is_empty() and not is_nan(reserve.reserve)
+	reserve_edit.text = _plain(reserve.reserve if _limited else roundf(reserve.workers) if reserve.workers >= 10.0 else reserve.workers) if known else ""
+	for row in [reserve_edit.get_parent(), reserve_line]:
+		row.visible = not _renewable
+	reserve_line.visible = reserve_line.visible and known
+	if known and _limited:
+		reserve_line.text = "Restam %s de %s." % [_amount(reserve.left, _unit), _amount(reserve.reserve, _unit)]
+	elif known:
+		reserve_line.text = "Cada pessoa tira %s por mês. " % _amount(reserve.yield, _unit) + ("A jazida está intacta." if reserve.wear > 0.995
+			else "A jazida rende %d%% do que rendia." % maxi(1, roundi(100.0 * reserve.wear))) + " Com mais gente do que cabe, cada um tira menos."
 	_show_extra(o)
 	var point: bool = o.kind == "ponto"
 	_paint_button.visible = not point
@@ -876,7 +899,7 @@ func _build_details(parent: Control) -> void:
 	details.depth = _labeled(body, "Profundidade (m)")
 	details.access = _options(body, ACCESS)
 	details.renewal = _labeled(body, "Renova por ano")
-	details.renewal.tooltip_text = "Quanto volta por ano depois de extraído (floresta, pesca). Nunca passa da quantidade dada."
+	details.renewal.tooltip_text = "Quanto volta por ano depois de extraído (floresta, pesca). O rendimento volta junto."
 	details.policy = _options(body, POLICIES)
 	details.from = _labeled(body, "Existe desde o ano")
 	details.to = _labeled(body, "Deixa de existir no ano")

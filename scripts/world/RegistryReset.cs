@@ -30,6 +30,8 @@ public partial class Registry
         const string In = " in (select id from doomed)";
         _db.Run($"delete from relation where src{In} or dst{In}");
         _db.Run("delete from chronicle_country where entity_id" + In);  // o acontecimento fica na crônica, sem o país
+        foreach (var table in new[] { "money_policy", "money_month", "treasury_entry" })
+            _db.Run($"delete from {table} where country_id{In}");
         _db.Run("delete from calendar_use where entity_id" + In);
         _db.Run("delete from presence where entity_id" + In);
         _db.Run($"delete from distribution_share where distribution_id in (select id from distribution where subject_id{In})");

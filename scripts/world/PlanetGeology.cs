@@ -30,6 +30,14 @@ public partial class PlanetGenerator
         for (int c = 0; c < 3; c++) rgb[3 * i + c] = (byte)Math.Round(Viridis9[s, c] + (Viridis9[s + 1, c] - Viridis9[s, c]) * (v - s));
     }
 
+    /// O índice (0..8) de uma cor de PutViridis, pelo verde dela, que só cresce.
+    private static float ViridisIndex(byte green)
+    {
+        int s = 0;
+        while (s < 7 && green > Viridis9[s + 1, 1]) s++;
+        return Math.Clamp((float)((green - Viridis9[s, 1]) / (Viridis9[s + 1, 1] - Viridis9[s, 1])) + s, 0f, 8f);
+    }
+
     // Köppen (cor de Clima.png) -> bioma do Gleba. Quando há dois, u escolhe: a posição do ponto entre os do mesmo clima, do
     // mais seco ao mais chuvoso (na tundra, do mais frio ao mais quente). Assim a mistura fica nas bordas, não em ilhas.
     private static int Biome(int climate, float height, float u)
