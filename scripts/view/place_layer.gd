@@ -102,9 +102,12 @@ func _take(used: Dictionary, rect: Rect2) -> bool:
 
 ## O ponto da cena da direção n a `height` raios do centro: no globo, n × raio × height; no plano, o ponto (lon, lat) com a
 ## folga (height − 1) acima dele.
+static var lift := Callable()  # relevo 3D: quanto o chão sobe nessa direção (vazio = esfera lisa)
+
+
 static func at(n: Vector3, r: float, height: float) -> Vector3:
 	if not flat:
-		return n.normalized() * r * height
+		return n.normalized() * r * height * (lift.call(n) if lift.is_valid() else 1.0)
 	var ll := EvronGeo.lat_lon(n.normalized())
 	return Vector3(deg_to_rad(ll.y) * r, deg_to_rad(ll.x) * r, (height - 1.0) * r)
 
@@ -131,7 +134,10 @@ func show_items(items: Array) -> void:
 		if not by_place.has(it.place_id):
 			by_place[it.place_id] = []
 		by_place[it.place_id].append(it)
-		if it.radius_km > 0.0:
+		if it.has("outline"):
+			area_count += 1
+			_add_outline(verts, colors, it)
+		elif it.radius_km > 0.0:
 			area_count += 1
 			var inset: int = rings.get(it.place_id, 0)  # entidades no mesmo lugar: cada aro um pouco mais para dentro, para não esconder o de baixo
 			rings[it.place_id] = inset + 1
@@ -225,6 +231,32 @@ func _show_draft_marks(points: PackedVector3Array, color: Color) -> void:
 		mark.position = at(points[i], radius, HEIGHT + 0.0012)
 		add_child(mark)
 		_draft_labels.append(mark)
+
+
+## Uma área de contorno livre (it.outline: direções em volta do centro), com o mesmo jeito do disco: miolo translúcido e aro.
+func _add_outline(verts: PackedVector3Array, colors: PackedColorArray, it: Dictionary) -> void:
+	var dirs: Array[Vector3] = []
+	dirs.assign(Array(it.outline))
+	var center := EvronGeo.dir(it.lat, it.lon)
+	var reach := 0.0
+	for d in dirs:
+		reach = maxf(reach, center.angle_to(d))
+	var fill := Color(it.fill, 0.55)
+	var steps := clampi(ceili(reach / MAX_RING_STEP), 1, 24)  # em anéis, como o disco, para acompanhar a curvatura
+	var inner := PackedVector3Array()
+	inner.resize(dirs.size())
+	inner.fill(at(center, radius, HEIGHT - 0.0007))
+	for k in range(1, steps + 1):
+		var outer := PackedVector3Array()
+		for d in dirs:
+			outer.append(at(center.lerp(d, float(k) / steps), radius, HEIGHT - 0.0007))
+		for i in dirs.size():
+			var j := (i + 1) % dirs.size()
+			verts.append_array([inner[i], outer[i], outer[j], inner[i], outer[j], inner[j]])
+			for _n in 6:
+				colors.append(fill)
+		inner = outer
+	_ribbon(verts, colors, dirs, clampf(reach * 0.012, 0.00005, 0.0005), Color(_color_of(it), 0.95), true)
 
 
 func _add_disc(verts: PackedVector3Array, colors: PackedColorArray, it: Dictionary, inset: int) -> void:

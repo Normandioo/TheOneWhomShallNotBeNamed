@@ -5,10 +5,15 @@ extends PanelContainer
 
 const UiKit = preload("res://scripts/ui/ui_kit.gd")
 
+const EvronMaps = preload("res://scripts/data/evron_maps.gd")
+
 signal changed
 signal tutorial_requested  # o botão "?" da barra da janela
 signal political_visibility_changed(on: bool)
 signal rivers_highlight_changed(on: bool)
+signal sea_ice_changed(on: bool)
+signal cursor_info_changed(on: bool)
+signal relief_changed(exaggeration: float)  # 0 = desligado
 signal legend_visibility_changed(on: bool)
 signal area_overlay_changed(level: String)  # "" = nenhuma
 signal country_names_changed(on: bool)
@@ -17,6 +22,8 @@ var _scope: OptionButton
 var _checks := {}  # camada -> CheckBox
 var _box: VBoxContainer
 var rivers_check: CheckBox
+var ice_check: CheckBox
+var cursor_check: CheckBox
 var names_check: CheckBox
 var legend_check: CheckBox
 var _presence_box: VBoxContainer   # as presenças por lugar (o sistema antigo de marcadores), recolhidas por padrão
@@ -44,6 +51,23 @@ func _init() -> void:
 	names_check = _check("Nomes dos países", "Escreve o nome de cada país no mapa político.", country_names_changed.emit)
 	names_check.button_pressed = true  # ligado por padrão (o Main começa com os nomes ligados)
 	rivers_check = _check("Rios em destaque", "Realça a rede de rios em azul por cima de qualquer mapa (de longe, só os grandes).", rivers_highlight_changed.emit)
+	var height := HSlider.new()
+	var relief := _check("Relevo em 3D", "A terra sobe de verdade no globo, exagerada. Shift + arrastar (ou o botão do meio) inclina (para cima e para baixo) e gira (para os lados) a vista; duplo clique no botão do meio volta o norte para cima.",
+		func(on: bool) -> void:
+			height.visible = on
+			relief_changed.emit(height.value if on else 0.0))
+	height.min_value = 5.0
+	height.max_value = 60.0
+	height.value = 15.0
+	height.visible = false
+	height.tooltip_text = "Quanto a altura é exagerada"
+	height.value_changed.connect(func(v: float) -> void:
+		if relief.button_pressed:
+			relief_changed.emit(v))
+	_box.add_child(height)
+	cursor_check = _check("Informações no cursor", "Um quadro ao lado do mouse com o que há no ponto do mapa.", cursor_info_changed.emit)
+	ice_check = _check("Gelo no mar", "O mar congelado no mês da data exibida (só planetas gerados com clima).", sea_ice_changed.emit)
+	ice_check.visible = EvronMaps.world != "" and FileAccess.file_exists(EvronMaps.directory() + "Gelo mensal.png")
 
 	_caption("Áreas sobre o mapa político")
 	var hint := Label.new()

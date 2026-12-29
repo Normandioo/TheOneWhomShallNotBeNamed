@@ -219,7 +219,8 @@ internal static class ResourceGenerator
         ('A', new[] { Rgb(0, 0, 255), Rgb(0, 119, 255), Rgb(70, 169, 255) }),
         ('B', new[] { Rgb(255, 0, 0), Rgb(255, 150, 150), Rgb(245, 163, 0), Rgb(255, 219, 99) }),
         ('C', new[] { Rgb(255, 255, 0), Rgb(198, 199, 0), Rgb(150, 150, 0), Rgb(150, 255, 150), Rgb(99, 199, 100), Rgb(50, 150, 51), Rgb(198, 255, 78), Rgb(102, 255, 51), Rgb(51, 191, 1) }),
-        ('D', new[] { Rgb(198, 1, 199), Rgb(150, 50, 149), Rgb(76, 81, 181), Rgb(0, 255, 255), Rgb(56, 199, 255), Rgb(0, 126, 126) }),
+        ('D', new[] { Rgb(198, 1, 199), Rgb(150, 50, 149), Rgb(76, 81, 181), Rgb(0, 255, 255), Rgb(56, 199, 255), Rgb(0, 126, 126),
+            Rgb(255, 0, 255), Rgb(150, 100, 150), Rgb(170, 175, 255), Rgb(90, 120, 220), Rgb(50, 0, 135), Rgb(0, 70, 95) }),  // as que só os planetas gerados têm
         ('E', new[] { Rgb(178, 178, 178), Rgb(104, 104, 104) }),
     }.SelectMany(g => g.Item2.Select(c => (Color: c, Group: g.Item1))).ToDictionary(x => x.Color, x => x.Group);
 

@@ -43,6 +43,7 @@ const SheetPanel = preload("res://scripts/ui/sheet_panel.gd")
 const StatusBar = preload("res://scripts/ui/status_bar.gd")
 const CalendarPanel = preload("res://scripts/ui/calendar_panel.gd")
 const PresencePanel = preload("res://scripts/ui/presence_panel.gd")
+const PlanetWriter = preload("res://scripts/world/planet_writer.gd")
 const TerritoryPanel = preload("res://scripts/ui/territory_panel.gd")
 const NewRegionCard = preload("res://scripts/ui/new_region_card.gd")
 const AreaBar = preload("res://scripts/ui/area_bar.gd")
@@ -62,6 +63,7 @@ const RulesController = preload("res://scripts/app/rules_controller.gd")
 const TypesController = preload("res://scripts/app/types_controller.gd")
 const WorldFiles = preload("res://scripts/app/world_files.gd")
 const ToolPanel = preload("res://scripts/ui/tool_panel.gd")
+const CursorInfo = preload("res://scripts/ui/cursor_info.gd")
 const TimeBar = preload("res://scripts/ui/time_bar.gd")
 const TopHud = preload("res://scripts/ui/top_hud.gd")
 const HudController = preload("res://scripts/app/hud_controller.gd")
@@ -93,6 +95,7 @@ var mode_rail: ModeRail
 var rec_legend: RecLegend      # a legenda do modo de mapa Rec, acima dos modos
 var diplomacy_legend: DiplomacyLegend  # a do mapa por relação, no mesmo lugar (os dois modos não ficam ligados juntos)
 var status_bar: StatusBar
+var cursor_info := CursorInfo.new()
 var _dock := {}  # os painéis que o _layout() posiciona: search, sheet, presence
 var _help: AcceptDialog
 var legend: LegendPanel
@@ -153,8 +156,22 @@ func _new_layer() -> Territory:
 const TIP_WIDTH := 48  # caracteres por linha das dicas
 
 
+## Mapas, banco, relógio e cópias mudam juntos: as edições de um mundo nunca caem sobre a base de outro.
+func _open_world() -> String:
+	var folder: String = settings.value("world")
+	var why := EvronMaps.open_world(folder)
+	if why != "":
+		settings.set_value("world", "")
+	if EvronMaps.world != "":
+		domains_db = EvronMaps.directory() + "evron_world.db"
+		save_path = EvronMaps.directory() + "evron_world.json"
+		backup_dir = EvronMaps.directory() + "copias"
+	return why
+
+
 func _ready() -> void:
 	settings.load_from(options_path)
+	var world_problem := _open_world()  # antes de ler qualquer mapa, banco ou relógio
 	_apply_window_mode()
 	get_tree().node_added.connect(func(n: Node) -> void:
 		if n is BaseButton or n is Range:
@@ -224,8 +241,11 @@ func _ready() -> void:
 	var calendar_panel := CalendarPanel.new()
 	_dock["calendar"] = calendar_panel
 	hud.add_child(calendar_panel)  # por último: abre por cima dos outros painéis
+	cursor_info.main = self
+	hud.add_child(cursor_info)
 	domains = DomainHub.new()
 	domains.setup(domains_db, search, sheet, calendar_panel)
+	domains.registry.WorldBase = EvronMaps.world_id
 	domains.bind_commands(commands)
 	_terrain_loaded = domains.usable and domains.registry.LoadTerrain(terrain)
 	material.set_height(terrain.HeightImage())
@@ -246,12 +266,31 @@ func _ready() -> void:
 	presence_panel.legend_visibility_changed.connect(func(_on: bool) -> void: show_legend.call())
 	mode_rail.visibility_changed.connect(show_legend)
 	show_legend.call()
+	var satellite_watch := Timer.new()
+	satellite_watch.wait_time = 2.0
+	satellite_watch.autostart = true
+	satellite_watch.timeout.connect(_check_satellites)
+	add_child(satellite_watch)
+	if not get_tree().root.tree_exiting.is_connected(PlanetWriter.cancel_satellites):
+		get_tree().root.tree_exiting.connect(PlanetWriter.cancel_satellites)
+	var folder := EvronMaps.directory().trim_suffix("/")
+	if EvronMaps.world != "" and FileAccess.file_exists(folder.path_join(PlanetWriter.PENDING)) and not PlanetWriter.satellites.has(folder):
+		PlanetWriter.start_satellite(folder)  # o programa fechou no meio da última vez
+	globe.height_at = func(n: Vector3) -> float: return terrain.HeightAt(n)
+	presence_panel.relief_changed.connect(globe.set_relief)
+	presence_panel.cursor_check.set_pressed_no_signal(settings.value("cursor_info"))
+	presence_panel.cursor_info_changed.connect(func(on: bool) -> void:
+		settings.set_value("cursor_info", on)
+		cursor_info.visible = false)
+	presence_panel.sea_ice_changed.connect(func(on: bool) -> void:
+		if not material.set_sea_ice(on):
+			presence_panel.ice_check.set_pressed_no_signal(false))
 	presence_panel.rivers_highlight_changed.connect(func(on: bool) -> void:
 		if not material.set_river_highlight(on):
 			presence_panel.rivers_check.set_pressed_no_signal(false))
 	_show_political("politica" in presence_panel.layers())
 	var resource_panel := ResourcePanel.new()
-	windows.add("resources", resource_panel, "Recursos", Vector2(420, 640), resources.set_open)
+	windows.add("resources", resource_panel, "Recursos", Vector2(796, 640), resources.set_open)
 	_dock["resources"] = resource_panel
 	resource_panel.visibility_changed.connect(func() -> void: tool_panel.resources_toggle.set_pressed_no_signal(resource_panel.visible))
 	resources.navigate = _take_globe
@@ -338,6 +377,7 @@ func _ready() -> void:
 	territories.setup(domains, territory, commands, territory_panel, {}, _new_layer)  # lê a camada dos países e manda a paleta; as outras sob demanda
 	territories.area_palette_changed.connect(material.set_area_palette)
 	resources.setup(domains, resource_panel, globe.resources, commands, territories)  # depois do editor: usa as camadas dele
+	resources.receive_minerals()
 	resources.rec_changed.connect(func(on: bool) -> void:
 		rec_legend.visible = on
 		if on:
@@ -348,6 +388,7 @@ func _ready() -> void:
 		rec_legend.show_entries(resources.rec_entries, resources.rec_hidden)
 		_layout.call_deferred())
 	rec_legend.shown_changed.connect(resources.set_rec_visible)
+	rec_legend.all_changed.connect(resources.set_all_rec_visible)
 	diplomacy.view_changed.connect(func() -> void:
 		_mark_mode()
 		_layout())
@@ -438,6 +479,11 @@ func _ready() -> void:
 			+ "edições de relevo desta sessão não serão gravadas; a exportação e a importação do mundo continuam funcionando.")
 	tool_panel.export_requested.connect(func() -> void: world_files.open_dialog(true))
 	tool_panel.import_requested.connect(func() -> void: world_files.open_dialog(false))
+	tool_panel.world_requested.connect(world_files.open_world_dialog)
+	if EvronMaps.world != "":
+		tool_panel.show_world(EvronMaps.world_info(EvronMaps.world).nome)
+	if world_problem != "":
+		world_files.notice.call_deferred("Não deu para abrir o outro mundo: %s.\nO Evron foi aberto no lugar dele." % world_problem)
 	if save_path != "":
 		WorldStore.load_into(clock, save_path)  # sem salvamento válido, abre o cenário técnico, pausado
 	demo.attach(clock)
@@ -542,6 +588,24 @@ func _name_on_hover(c: Control) -> void:
 		c.tooltip_text = "\n".join(lines)
 
 
+## O satélite de um planeta novo é montado com o programa aberto (planet_writer.gd): quando acaba, a camada entra no menu.
+func _check_satellites() -> void:
+	# Uma janela no meio de uma pincelada engoliria o soltar do mouse: fica para a próxima volta.
+	if brush.active or (territories != null and territories.territory_stroking):
+		return
+	for done in PlanetWriter.finished_satellites():
+		var dir: String = done[0]
+		var info = JSON.parse_string(FileAccess.get_file_as_string(dir.path_join(EvronMaps.WORLD_FILE)))
+		var title: String = info.get("nome", dir.get_file()) if info is Dictionary else dir.get_file()
+		if not done[1]:
+			world_files.notice("Não deu para montar o mapa satélite de \"%s\"." % title)
+		elif dir.get_file() == EvronMaps.world:
+			mode_rail.refresh_layers()
+			world_files.notice("O mapa satélite de \"%s\" ficou pronto: Visão geral → Satélite experimental." % title)
+		else:
+			world_files.notice("O mapa satélite de \"%s\" ficou pronto." % title)
+
+
 func _exit_tree() -> void:
 	if gpu_sync != null:
 		gpu_sync.finish()  # a thread da costa lê o relevo: terminar antes de gravar e de fechar (fechar com ela rodando derrubava o programa)
@@ -549,6 +613,29 @@ func _exit_tree() -> void:
 		_remember_session()
 		save_terrain(true)
 		domains.close()
+	_release_scene_objects()
+
+
+## Os controladores (RefCounted) se guardam em círculo, e o Godot não desfaz ciclos: sem isto cada troca de mundo deixa
+## a cena anterior inteira na memória (~250 MB). Um lambda ligado a um sinal segura o dono dele; os campos também.
+func _release_scene_objects() -> void:
+	var owned := get_property_list().filter(_is_script_variable).map(func(p: Dictionary): return get(p.name)).filter(_is_counted)
+	for object in owned:
+		for signal_info in object.get_signal_list():
+			for connection in object.get_signal_connection_list(signal_info.name):
+				connection.signal.disconnect(connection.callable)
+		for property in object.get_property_list().filter(_is_script_variable):
+			if _is_counted(object.get(property.name)):
+				object.set(property.name, null)
+	clock.drop_modules()  # a lista dos módulos é um Array: o laço acima não a alcança
+
+
+static func _is_script_variable(property: Dictionary) -> bool:
+	return property.usage & PROPERTY_USAGE_SCRIPT_VARIABLE != 0
+
+
+static func _is_counted(value: Variant) -> bool:
+	return typeof(value) == TYPE_OBJECT and is_instance_valid(value) and value is RefCounted and not value is Resource
 
 
 func _process(delta: float) -> void:
@@ -992,6 +1079,8 @@ func _restore_session() -> void:
 # --- Casos de uso ---------------------------------------------------------------------------------------------
 
 func set_layer(index: int) -> void:
+	if not EvronMaps.has_layer(MapLayers.LAYERS[index]):  # um planeta novo sem este mapa: mostra a altitude, que todo mundo tem
+		index = MapLayers.LAYERS.find_custom(func(l): return l["kind"] == "altitude")
 	layer = index
 	var selected: Dictionary = MapLayers.LAYERS[index]
 	if resources != null:
@@ -1000,6 +1089,7 @@ func set_layer(index: int) -> void:
 		diplomacy.set_on(false)
 	var t_l := PerfMonitor.start()
 	material.show_layer(selected)
+	globe.set_flow(material.flow_vectors)
 	PerfMonitor.stop("trocar camada (" + str(selected["file"] if selected.has("file") else selected["kind"]) + ")", t_l)
 	# Nos mapas que não são o político, a sobreposição "Fronteira política" mostra os países: se o nível ficou numa área independente
 	# (religião, cultura…), muitas vezes vazia, os países sumiriam. Volta para os países, a não ser que se esteja pintando.
@@ -1120,6 +1210,8 @@ func _on_clock_changed() -> void:
 	domains.set_time(clock.shown())
 	diplomacy.refresh()  # as relações são as da data mostrada
 	material.set_season(SeasonalTemperature.july_weight(clock.shown()))
+	material.set_month(SeasonalTemperature.year_month(clock.shown()))
+	globe.set_flow(material.flow_vectors)
 	time_bar.show_clock(clock)
 	if selected_dir != Vector3.ZERO:  # o ponto fixado mostra os dados da data exibida
 		layer_panel.show_selection("Ponto fixado:\n" + describe(selected_dir))
@@ -1189,6 +1281,10 @@ func _season_line(n: Vector3) -> String:
 
 func _on_hover(n: Vector3) -> void:
 	status_bar.show_cursor(describe(n))
+	if tool == ToolPanel.NAVIGATE and not territories.painting_territory and not ruler.active and settings.value("cursor_info"):
+		cursor_info.show_at(n)
+	else:
+		cursor_info.visible = false  # com pincel ou régua o quadro tapa o que se está fazendo
 	if territories.painting_territory and not territories.territory_mode in ["fronteira", "conta-gotas"]:
 		_show_brush(n, territories.territory_radius)  # o anel do pincel de território
 	if tool != ToolPanel.NAVIGATE:

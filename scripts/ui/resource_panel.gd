@@ -1,7 +1,6 @@
 extends PanelContainer
-## O painel de recursos, em duas telas. A LISTA: buscar, escolher e criar, com os recursos em dois grupos (da natureza, no mapa; fabricados,
-## nos povoados); gerar todos fica no menu ⋯. O RECURSO, numa página só: "Pôr no mapa" (pintar, marcar ponto, gerar sozinho) e os lugares,
-## cada um abrindo na própria linha. Gerar (generator_panel.gd) e Editar são subtelas, com ‹ de volta. As antigas abas continuam como
+## O painel de recursos, em duas telas. A LISTA: a tabela dos recursos, com busca, filtro de categoria e totais; gerar todos fica no menu ⋯. O RECURSO, numa página só: "Pôr no mapa" (pintar, marcar ponto, gerar sozinho) e a
+## tabela dos lugares, com o escolhido aberto embaixo dela. Gerar (generator_panel.gd) e Editar são subtelas, com ‹ de volta. As antigas abas continuam como
 ## páginas (show_tab), sem a barra. Só mostra e pede: avisa por sinais; quem grava é o Registry, pelo resource_controller.
 
 const UiKit = preload("res://scripts/ui/ui_kit.gd")
@@ -9,6 +8,7 @@ const UiIcons = preload("res://scripts/ui/ui_icons.gd")
 const LayerPanel = preload("res://scripts/ui/layer_panel.gd")  # só para o separador de milhares
 const GeneratorPanel = preload("res://scripts/ui/generator_panel.gd")
 const ResourceProfiles = preload("res://scripts/ui/resource_profiles.gd")
+const DataTable = preload("res://scripts/ui/data_table.gd")
 
 signal query_changed
 signal every_country_toggled(on: bool)      # com um país selecionado: ver o mundo todo
@@ -34,6 +34,7 @@ signal reserve_saved(text: String)         # a quantidade da ocorrência ("" = d
 signal fixed_toggled(on: bool)             # proteger uma sugestão gerada
 signal profile_requested(index: int)       # criar o recurso de um perfil
 signal preview_all_requested
+signal minerals_requested                  # pôr no mundo os minerais do gerador de planetas
 signal apply_all_requested
 signal discard_all_requested
 signal delete_requested
@@ -46,6 +47,8 @@ const UNITS := ["kg", "t", "m³", "L", "ha", "km²", "unidade", "cabeça", "kcal
 const ACCESS := [["", "Acesso não informado"], ["facil", "Acesso fácil"], ["medio", "Acesso médio"], ["dificil", "Acesso difícil"]]
 const POLICIES := [["normal", "A extração gasta a reserva"], ["reposicao", "Reposta pelo autor (magia): não acaba"], ["bloqueada", "Bloqueada: ninguém extrai"]]
 const RIGHTS := [["controle", "Controle"], ["acesso", "Acesso"], ["exploracao", "Exploração"]]
+const ALL_CATEGORIES := "Todas as categorias"
+const SIZES := ["rocha comum", "pequena", "média", "grande", "gigante"]  # o porte de uma jazida, do menor ao maior
 const NATURE := ["mineral", "vegetal", "animal"]
 const CATEGORY_ICON := {"mineral": "resources", "vegetal": "ecology", "animal": "animal", "manufatura": "hammer"}
 const NEW_UNITS := ["kg", "t", "unidade"]  # os atalhos do recurso novo; "outra…" abre o campo
@@ -57,15 +60,20 @@ const MENU_ALL := 0      # itens do menu ⋯
 const MENU_AUTHOR := 1
 const MENU_EDIT := 2
 const MENU_DELETE := 3
+const MENU_PAINT := 4
+const MENU_POINT := 5
+const MENU_GENERATE := 6
 
 var title: Label
 var back_button: Button
 var message: Label
 var list_box: VBoxContainer      # a tela da lista
-var add_row: Control              # "Pôr no mapa": pintar área, marcar ponto, gerar sozinho
 signal tutorial_requested         # o botão "?" da barra da janela
 var query: LineEdit
-var types: VBoxContainer         # os dois grupos, uma linha (botão) por recurso
+var types: DataTable             # uma linha por recurso
+var filter_category: OptionButton
+var totals: Label
+var minerals_button: Button      # só num planeta gerado que ainda não tem os minerais dele
 var empty_list: Label
 var country_line: Label           # "Só o que há em …"
 var country_toggle: CheckButton
@@ -101,13 +109,15 @@ var type_box: VBoxContainer      # a tela de um recurso
 var tab_buttons: Array[Button] = []
 var pages: Array[VBoxContainer] = []
 var tab := TAB_MAP
-var occurrences: VBoxContainer   # uma linha (botão) por lugar; a escolhida abre logo abaixo dela
+var occurrences: DataTable       # uma linha por lugar; o escolhido abre embaixo da tabela
+var _places_total: Label
+var _place_rows: Array = []      # o que veio de show_occurrences, para refiltrar
 var occurrence_filter: LineEdit
 var empty_occurrences: Label
 var made_note: Label             # bem fabricado: em vez do mapa, quem o produz e quem o tem
 var _made := false               # o recurso na tela é Manufatura sem lugar no mapa: a aba do mapa vira "Produção"
 var occurrence_box: VBoxContainer
-var _detail: PanelContainer      # o cartão que leva occurrence_box para baixo da linha escolhida
+var _detail: PanelContainer      # o cartão do lugar escolhido, embaixo da tabela
 var more_toggle: Button          # "Mais opções": o que se usa pouco
 var _reserve_unit: Label
 var _dot: TextureRect            # o ícone da categoria, na cor do recurso, no cabeçalho
@@ -163,6 +173,7 @@ func _init() -> void:
 	shell.add_child(_footer_slot)
 	var box := _column(scroll)
 	box.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	box.size_flags_vertical = Control.SIZE_EXPAND_FILL  # as tabelas ocupam o que sobra da janela
 	box.add_theme_constant_override("separation", 10)
 
 	var head := _row(box)
@@ -209,6 +220,8 @@ func _init() -> void:
 func _build_list(box: VBoxContainer) -> void:
 	list_box = _column(box)
 	browse_box = _column(list_box)
+	for b in [list_box, browse_box]:
+		b.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	country_line = _note(browse_box, "")
 	country_toggle = CheckButton.new()
 	country_toggle.text = "Mostrar o mundo todo"
@@ -216,9 +229,24 @@ func _build_list(box: VBoxContainer) -> void:
 	browse_box.add_child(country_toggle)
 	country_line.hide()
 	country_toggle.hide()
-	query = _edit(browse_box, "Buscar recurso")
+	minerals_button = _button(browse_box, "Pôr os minerais deste planeta", func() -> void: minerals_requested.emit())
+	minerals_button.icon = UiIcons.get_icon("resources", 16)
+	minerals_button.tooltip_text = "Jazidas e rochas com minério, nos lugares em que a geologia deste planeta as formaria. O que já é seu não muda."
+	minerals_button.hide()
+	var filters := _row(browse_box)
+	query = _edit(filters, "Buscar recurso")
+	query.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	query.right_icon = UiIcons.get_icon("search", 16)
 	query.text_changed.connect(func(_t: String) -> void: query_changed.emit())
+	filter_category = OptionButton.new()
+	filter_category.accessibility_name = "Filtrar por categoria"
+	filter_category.tooltip_text = "Filtrar por categoria"
+	filter_category.fit_to_longest_item = false
+	filter_category.clip_text = true
+	filter_category.custom_minimum_size.x = 190
+	filter_category.add_item(ALL_CATEGORIES)
+	filter_category.item_selected.connect(func(_i: int) -> void: _show_types_table())
+	filters.add_child(filter_category)
 
 	new_toggle = _button(browse_box, "＋ Novo recurso", Callable())
 	new_toggle.toggle_mode = true
@@ -231,8 +259,17 @@ func _build_list(box: VBoxContainer) -> void:
 	_build_new(new_box)
 
 	empty_list = _note(browse_box, "")
-	types = _column(browse_box)
-	types.add_theme_constant_override("separation", 2)
+	types = DataTable.new([
+		{"key": "name", "title": "Recurso", "text": func(t): return t.name},
+		{"key": "category", "title": "Categoria", "width": 188, "text": func(t): return t.category},
+		{"key": "count", "title": "Locais", "width": 92, "number": true, "text": func(t): return t.state},
+		{"key": "area", "title": "Área", "width": 116, "number": true, "text": func(t): return t.area_text},
+		{"key": "reserve", "title": "Quantidade", "width": 112, "number": true, "text": func(t): return t.amount},
+	], [], "category")
+	types.custom_minimum_size.y = 260
+	types.row_selected.connect(func(id: int) -> void: type_chosen.emit(id))
+	browse_box.add_child(types)
+	totals = _note(browse_box, "")
 	all_summary = _note(list_box, "")
 
 	all_box = _column(list_box)
@@ -387,6 +424,7 @@ func chosen_unit() -> String:
 
 func _build_type(box: VBoxContainer) -> void:
 	type_box = _column(box)
+	type_box.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	var bar := _row(type_box)
 	_tabs_bar = bar
 	bar.hide()  # sem abas: Gerar e Editar abrem pelos botões e pelo ⋯, e ‹ volta
@@ -402,38 +440,33 @@ func _build_type(box: VBoxContainer) -> void:
 		pages[i] = _column(type_box)
 
 	var map_page := pages[TAB_MAP]
-	var put := _column(map_page)
-	add_row = put
-	_section_title(put, "Pôr no mapa")
-	var add := GridContainer.new()
-	add.columns = 3
-	add.add_theme_constant_override("h_separation", 6)
-	put.add_child(add)
-	for spec in [["patch", "Pintar área", "Uma área pintada, como uma floresta ou um campo de minério", func() -> void: area_requested.emit()],
-			["place", "Marcar ponto", "Um lugar pequeno, como uma mina", func() -> void: point_requested.emit()],
-			["generate", "Gerar sozinho", "Procura nos mapas do planeta os lugares que servem", func() -> void: show_tab(TAB_SUGGEST)]]:
-		var b := _button(add, spec[1], spec[3])
-		b.icon = UiIcons.get_icon(spec[0], 22)
-		b.icon_alignment = HORIZONTAL_ALIGNMENT_CENTER
-		b.vertical_icon_alignment = VERTICAL_ALIGNMENT_TOP
-		b.expand_icon = false
-		b.custom_minimum_size = Vector2(0, 64)
-		b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		b.add_theme_font_size_override("font_size", 14)
-		b.tooltip_text = spec[2]
+	map_page.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	_section_title(map_page, "Onde está")
-	empty_occurrences = _note(map_page, "Ainda não está no mapa. Escolha um dos três caminhos acima.")
+	empty_occurrences = _note(map_page, "Ainda não está no mapa. No menu ⋯ dá para pintar uma área, marcar um ponto ou gerar pelos mapas do planeta.")
 	made_note = _note(map_page, "")
 	made_note.hide()
-	occurrence_filter = _edit(map_page, "filtrar")
+	occurrence_filter = _edit(map_page, "Filtrar os lugares: país, tipo ou porte")
 	occurrence_filter.text_changed.connect(func(_t: String) -> void: _filter_occurrences())
-	occurrences = _column(map_page)
-	occurrences.add_theme_constant_override("separation", 3)
+	occurrences = DataTable.new([
+		{"key": "name", "title": "Local", "text": func(o): return o.name},
+		{"key": "kind", "title": "Tipo", "width": 190, "text": func(o): return o.kind},
+		{"key": "country", "title": "País", "width": 84, "text": func(o): return "—" if o.country == null else o.country},
+		{"key": "size", "title": "Tamanho", "width": 104, "number": true, "text": func(o): return o.size_text},
+		{"key": "area", "title": "Área", "width": 108, "number": true, "text": func(o): return o.area_text},
+		{"key": "reserve", "title": "Quantidade", "width": 116, "number": true, "text": func(o): return o.amount},
+	], [{"key": "map", "icon": "place", "tip": "Ver no mapa"}], "reserve", true)
+	occurrences.custom_minimum_size.y = 200
+	occurrences.row_selected.connect(func(id: int) -> void: occurrence_chosen.emit(id))
+	occurrences.row_action.connect(func(id: int, _key: String) -> void:
+		occurrence_chosen.emit(id)
+		focus_requested.emit())
+	map_page.add_child(occurrences)
+	_places_total = _note(map_page, "")
 
-	# As ações só aparecem para o item escolhido, logo abaixo da linha dele.
+	# As ações só aparecem para o lugar escolhido.
 	_detail = PanelContainer.new()
 	_detail.add_theme_stylebox_override("panel", UiKit.card_style())
-	occurrences.add_child(_detail)
+	map_page.add_child(_detail)
 	occurrence_box = _column(_detail)
 	var reserve_row := _row(occurrence_box)
 	var amount_label := Label.new()
@@ -584,6 +617,12 @@ func _fill_menu() -> void:
 		popup.set_item_tooltip(popup.item_count - 1, "Mostra uma prévia no mapa. Nada muda antes de aplicar.")
 	else:
 		popup.add_item("Editar nome, cor, categoria e unidade", MENU_EDIT)
+		if not _made:
+			popup.add_separator()
+			popup.add_item("Pintar uma área no mapa", MENU_PAINT)
+			popup.add_item("Marcar um ponto no mapa", MENU_POINT)
+			popup.add_item("Gerar pelos mapas do planeta…", MENU_GENERATE)
+			popup.add_separator()
 	popup.add_check_item("Ferramentas do autor (testes da geração)", MENU_AUTHOR)
 	popup.set_item_checked(popup.item_count - 1, generator.author_tools)
 	if not list_box.visible:
@@ -600,6 +639,12 @@ func _on_menu(id: int) -> void:
 			generator.set_author_tools(not generator.author_tools)
 		MENU_EDIT:
 			show_tab(TAB_EDIT)
+		MENU_PAINT:
+			area_requested.emit()
+		MENU_POINT:
+			point_requested.emit()
+		MENU_GENERATE:
+			show_tab(TAB_SUGGEST)
 		MENU_DELETE:
 			show_tab(TAB_EDIT)  # o botão Excluir fica no fim da tela de edição, com o aviso do que acontece
 
@@ -628,37 +673,39 @@ func show_types(rows: Array, selected: int) -> void:
 	_build_types()
 
 
-## Dois grupos: da natureza (mineral, vegetal, animal e os sem categoria, que vão para o mapa) e fabricados (feitos nos povoados).
-## Dentro de cada um, na ordem das categorias.
+## As categorias do filtro são as que existem na lista; a escolhida continua, mesmo que o último recurso dela tenha saído.
 func _build_types() -> void:
-	for child in types.get_children():
-		types.remove_child(child)
-		child.queue_free()
-	var groups := [["Da natureza", "ficam no mapa", "mountains", NATURE + [""]], ["Fabricados", "feitos nas cidades", "house", ["manufatura"]]]
-	for g in groups:
-		var mine: Array = _types_rows.filter(func(t): return _category_of(t) in g[3])
-		if mine.is_empty():
-			continue
-		var head := _row(types)
-		head.set_meta("header", true)
-		var icon := TextureRect.new()
-		icon.texture = UiIcons.get_icon(g[2], 16)
-		icon.stretch_mode = TextureRect.STRETCH_KEEP_CENTERED
-		icon.modulate = UiKit.ACCENT
-		head.add_child(icon)
-		var name_label := _heading(head, String(g[0]))
-		name_label.add_theme_font_size_override("font_size", 14)
-		var hint := Label.new()
-		hint.text = g[1]
-		hint.add_theme_font_size_override("font_size", 14)
-		hint.modulate.a = 0.65
-		head.add_child(hint)
-		for c in g[3]:
-			for t in mine:
-				if _category_of(t) == c:
-					_type_row(t)
+	var keep := filter_category.get_item_text(maxi(filter_category.selected, 0))
+	var names := {}
+	for t in _types_rows:
+		names[label_of(t)] = true
+	if keep != ALL_CATEGORIES:
+		names[keep] = true
+	var order := names.keys()
+	order.sort_custom(func(a, b): return a.naturalnocasecmp_to(b) < 0)
+	filter_category.clear()
+	for text in [ALL_CATEGORIES] + order:
+		filter_category.add_item(text)
+	filter_category.select(1 + order.find(keep))
+	_show_types_table()
 	empty_list.visible = _types_rows.is_empty() and query.text == ""
 	empty_list.text = "Nenhum recurso ainda. Comece em ＋ Novo recurso." if _country_name == "" else "Nenhum recurso em %s." % _country_name
+
+
+func _show_types_table() -> void:
+	var wanted := filter_category.get_item_text(filter_category.selected)
+	var shown := _types_rows.filter(func(t): return wanted == ALL_CATEGORIES or label_of(t) == wanted)
+	types.show_rows(shown.map(_type_row))
+	types.select_id(_selected_type)
+	var places: int = shown.reduce(func(sum, t): return sum + int(t.count), 0)
+	totals.text = "Recursos: %d de %d  ·  Locais: %s" % [shown.size(), _types_rows.size(), _thousands(places)]
+	totals.visible = not _types_rows.is_empty()
+
+
+## A categoria que a tabela mostra: a do mineral (Metais comuns, Gemas…) ou a geral.
+static func label_of(t: Dictionary) -> String:
+	var group := String(t.get("group", ""))
+	return group if group != "" and t.category == "mineral" else _category_label(_category_of(t))
 
 
 ## A categoria conhecida do recurso ("" = sem categoria).
@@ -673,63 +720,26 @@ static func _category_label(code: String) -> String:
 	return "Sem categoria"
 
 
-## Uma linha: o ícone da categoria na cor do recurso, o nome com a categoria embaixo e, à direita, como ele está (amarelo = falta algo).
-func _type_row(t: Dictionary) -> void:
-	var category := _category_label(_category_of(t))
-	var made: bool = t.category == "manufatura" and int(t.count) == 0
-	var state: String
-	if made:
+## Uma linha da tabela; em Locais, o que falta a um recurso que ninguém tem.
+func _type_row(t: Dictionary) -> Dictionary:
+	var count := int(t.count)
+	var state := _thousands(count)
+	if count == 0:
 		var profiles := int(t.get("profiles", 0))
-		state = "sem atividade" if profiles == 0 else "%d %s" % [profiles, "atividade" if profiles == 1 else "atividades"]
-	else:
-		state = "fora do mapa" if int(t.count) == 0 else "%d %s" % [t.count, "lugar" if int(t.count) == 1 else "lugares"]
-	var missing := state in ["sem atividade", "fora do mapa"]
-	var row := _button(types, "", func() -> void: type_chosen.emit(int(t.id)))
-	row.set_meta("id", int(t.id))
-	row.set_meta("category", category)
-	row.custom_minimum_size.y = 44
-	row.tooltip_text = "Abrir %s (%s)" % [t.name, state]
-	row.accessibility_name = "%s, %s, %s" % [t.name, category, state]
-	if int(t.id) == _selected_type:
-		row.add_theme_stylebox_override("normal", UiKit.active_style())
-	var line := HBoxContainer.new()
-	line.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-	line.offset_left = 8
-	line.offset_right = -10
-	line.add_theme_constant_override("separation", 8)
-	row.add_child(line)
-	var icon := TextureRect.new()
-	icon.texture = UiIcons.get_icon(CATEGORY_ICON.get(_category_of(t), "resources"), 20)
-	icon.stretch_mode = TextureRect.STRETCH_KEEP_CENTERED
-	icon.modulate = UiKit.on_light(_color(t.rgb))
-	line.add_child(icon)
-	var names := VBoxContainer.new()
-	names.add_theme_constant_override("separation", -4)
-	names.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	names.alignment = BoxContainer.ALIGNMENT_CENTER
-	line.add_child(names)
-	for pair in [[String(t.name), 15, 1.0], [category, 11, 0.6]]:
-		var l := Label.new()
-		l.text = pair[0]
-		l.clip_text = true
-		l.add_theme_font_size_override("font_size", pair[1])
-		l.modulate.a = pair[2]
-		names.add_child(l)
-	var meta := Label.new()
-	meta.text = state
-	meta.add_theme_font_size_override("font_size", 14)
-	if missing:
-		meta.add_theme_color_override("font_color", UiKit.WARN_INK)
-	else:
-		meta.modulate.a = 0.65
-	line.add_child(meta)
-	for node in [line, icon, names, meta] + names.get_children():
-		node.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		state = "fora do mapa" if t.category != "manufatura" else "sem atividade" if profiles == 0 else "%d ativ." % profiles
+	var reserve := float(t.get("reserve", NAN))
+	var area := float(t.get("area_km2", 0.0))
+	return {"id": int(t.id), "name": String(t.name), "category": label_of(t), "count": count, "state": state, "color": _color(t.rgb),
+		"area": area if area > 0.0 else null, "area_text": "%s km²" % GeneratorPanel.short_number(area) if area > 0.0 else "—",
+		"reserve": null if is_nan(reserve) else reserve * (1000.0 if t.unit == "t" else 1.0),  # t e kg na mesma escala, para ordenar
+		"amount": "renovável" if t.get("renewable", false) and count > 0 else _amount(reserve, t.unit)}
 
 
-## As linhas dos recursos (sem os títulos dos grupos).
-func type_rows() -> Array:
-	return types.get_children().filter(func(c): return not c.has_meta("header"))
+## "3,2 milhões t": o bastante para comparar lugares; o número inteiro fica no cartão do lugar.
+static func _amount(v: float, unit: String) -> String:
+	if is_nan(v):
+		return "—"
+	return ((_plain(v) if v < 10.0 else GeneratorPanel.short_number(v)) + " " + unit).strip_edges()
 
 
 func _square(parent: Control) -> ColorRect:
@@ -750,7 +760,6 @@ func show_type(t: Dictionary) -> void:
 	# Um bem fabricado não nasce no mapa: o lugar dele são os povoados. Com algo já no mapa, o mapa continua.
 	_made = open and t.category == "manufatura" and int(t.get("count", 0)) == 0
 	tab_buttons[TAB_SUGGEST].visible = not _made
-	add_row.visible = not _made
 	made_note.visible = _made
 	subtitle.visible = open
 	_renewable = open and t.category != "manufatura" and bool(t.get("renewable", false))
@@ -760,7 +769,7 @@ func show_type(t: Dictionary) -> void:
 		tab_buttons[TAB_MAP].text = "Produção" if _made else "%s · %d" % [TABS[TAB_MAP], int(t.get("count", 0))]
 		_reserve_unit.text = String(t.unit)
 		var count := int(t.get("count", 0))
-		subtitle.text = " · ".join([_category_label(_category_of(t)) if not _made else "Fabricado"] +
+		subtitle.text = " · ".join([label_of(t) if not _made else "Fabricado"] +
 			([] if t.unit == "" else ["em %s" % t.unit]) +
 			["não vai para o mapa" if _made else ("fora do mapa" if count == 0 else "%d %s no mapa" % [count, "lugar" if count == 1 else "lugares"])])
 		if _made and tab == TAB_SUGGEST:
@@ -795,45 +804,26 @@ func show_type(t: Dictionary) -> void:
 
 
 func show_occurrences(rows: Array, selected: int) -> void:
-	for row in occurrence_rows():
-		occurrences.remove_child(row)
-		row.queue_free()
-	_names.clear()
-	var counts := {"area": 0, "ponto": 0}  # "Área 1, Área 2…" na ordem de criação: o número interno não diz nada ao autor
-	var at := 0
-	var open_at := -1
+	_place_rows = []
+	var counts := {}  # "Área 1, Área 2…" na ordem de criação: o número interno não diz nada ao autor
 	for o in rows:
-		counts[o.kind] += 1
-		var id := int(o.id)
-		_names[id] = o.name if o.name != "" else "%s %d" % ["Área" if o.kind == "area" else "Ponto", counts[o.kind]]
-		var chosen := id == selected
-		var row := Button.new()
-		row.text = ("▾  " if chosen else "▸  ") + describe(o, _names[id], _reserve_unit.text, _renewable)
-		row.tooltip_text = describe(o, _names[id], _reserve_unit.text, _renewable)
-		row.alignment = HORIZONTAL_ALIGNMENT_LEFT
-		row.clip_text = true
-		row.add_theme_font_size_override("font_size", 14)
-		row.icon = UiIcons.get_icon("patch" if o.kind == "area" else "place", 16)
-		for state in ["icon_normal_color", "icon_hover_color", "icon_pressed_color", "icon_focus_color"]:
-			row.add_theme_color_override(state, UiKit.on_light(_color(o.rgb)))
-		if not _renewable and is_nan(float(o.get("reserve", NAN))):
-			row.add_theme_color_override("font_color", UiKit.WARN_INK)  # sem quantidade: as cidades não extraem daqui
-		row.set_meta("id", id)
-		if chosen:
-			row.add_theme_stylebox_override("normal", UiKit.active_style())
-		row.pressed.connect(func() -> void: occurrence_chosen.emit(0 if chosen else id))
-		occurrences.add_child(row)
-		occurrences.move_child(row, at)
-		at += 1
-		if chosen:
-			open_at = at
-	# O cartão só muda de lugar (não sai da árvore), para não perder o foco de quem está digitando nele.
-	occurrences.move_child(_detail, open_at if open_at >= 0 else occurrences.get_child_count() - 1)
+		var what := "Área" if o.kind == "area" else "Ponto" if o.deposit == "" else "Rocha" if o.size == SIZES[0] else "Jazida"
+		counts[what] = counts.get(what, 0) + 1
+		var reserve := float(o.get("reserve", NAN))
+		var area := float(o.get("area_km2", 0.0))
+		_place_rows.append({"id": int(o.id), "name": o.name if o.name != "" else "%s %d" % [what, counts[what]], "country": o.get("country"),
+			"kind": o.deposit if o.deposit != "" else what + ("" if o.origin != "gerada" else " protegida" if o.fixed else " sugerida"),
+			"size": SIZES.find(o.size) if o.deposit != "" else null, "size_text": o.size if o.deposit != "" else "—",
+			"area": area if area > 0.0 else null, "area_text": "%s km²" % _thousands(roundi(area)) if area > 0.0 else "sem pintura" if o.kind == "area" else "—",
+			"reserve": null if is_nan(reserve) else reserve,
+			"amount": "renovável" if _renewable else "sem quantidade" if is_nan(reserve) else _amount(reserve, _reserve_unit.text)})
 	occurrence_filter.visible = rows.size() > 8
 	if not occurrence_filter.visible:
 		occurrence_filter.text = ""
 	_filter_occurrences()
+	occurrences.select_id(selected)
 	occurrences.visible = not rows.is_empty()
+	_places_total.visible = not rows.is_empty()
 	empty_occurrences.visible = rows.is_empty() and not _made
 
 
@@ -850,14 +840,11 @@ func show_made(profiles: Array, makers: Array, unit: String) -> void:
 	made_note.text = "\n".join(lines)
 
 
-func occurrence_rows() -> Array:
-	return occurrences.get_children().filter(func(c): return c != _detail)
-
-
 func _filter_occurrences() -> void:
-	var wanted := occurrence_filter.text.strip_edges().to_lower()
-	for row in occurrence_rows():
-		row.visible = wanted == "" or row.tooltip_text.to_lower().contains(wanted)
+	var wanted := occurrence_filter.text.strip_edges()
+	var shown := _place_rows.filter(func(o): return wanted == "" or " ".join([o.name, o.kind, str(o.country), o.size_text]).containsn(wanted))
+	occurrences.show_rows(shown)
+	_places_total.text = "Lugares: %d de %d" % [shown.size(), _place_rows.size()]
 
 
 ## O item escolhido no mapa ({} = nenhum).
@@ -868,7 +855,7 @@ func show_occurrence(o: Dictionary) -> void:
 		return
 	occurrence_name.text = o.name
 	occurrence_note.text = o.note
-	why_button.visible = o.origin == "gerada"
+	why_button.visible = o.origin == "gerada" or o.deposit != ""
 	fixed_check.visible = o.origin == "gerada"
 	fixed_check.set_pressed_no_signal(o.fixed)
 	var reserve: Dictionary = o.get("reserve_info", {})
@@ -1111,21 +1098,6 @@ func _set_all_preview(on: bool) -> void:
 func show_message(text: String) -> void:
 	message.text = text
 	message.visible = text != ""
-
-
-## o: uma linha de Registry.Occurrences (as áreas trazem area_km2); label: o nome mostrado; unit: a do recurso. A quantidade aparece sempre.
-static func describe(o: Dictionary, label: String, unit := "", renewable := false) -> String:
-	var parts: Array[String] = [label]
-	if o.kind == "area":
-		parts.append("%s km²" % _thousands(roundi(o.area_km2)) if o.area_km2 > 0.0 else "sem pintura")
-	var reserve := float(o.get("reserve", NAN))
-	if renewable:
-		parts.append("renovável")
-	else:
-		parts.append("⚠ sem quantidade" if is_nan(reserve) else _plain(reserve) + (" " + unit if unit != "" else ""))
-	if o.origin == "gerada":
-		parts.append("protegida" if o.fixed else "sugerida")
-	return " · ".join(parts)
 
 
 static func _plain(v: float) -> String:

@@ -12,6 +12,10 @@ const Calendar = preload("res://scripts/world/calendar.gd")
 const Batch = preload("res://scripts/edit/command_stack.gd").Batch  # vários comandos que são um só para o autor
 const ResourcePlanScript = preload("res://scripts/world/ResourcePlan.cs")
 const TerritoryScript = preload("res://scripts/world/Territory.cs")
+const EvronMaps = preload("res://scripts/data/evron_maps.gd")
+const PlanetWriter = preload("res://scripts/world/planet_writer.gd")
+
+const REC_LIMIT := 400  # lugares no modo Recursos, os maiores primeiro: cada um é um nome na tela
 
 signal rec_changed(on: bool)    # o modo de mapa Rec ligou ou desligou (a barra de modos e a legenda acompanham)
 signal rec_drawn                # o Rec foi redesenhado: a legenda relê rec_entries e rec_hidden
@@ -21,6 +25,9 @@ var rec_hidden := {}            # tipo -> true: desligado na legenda do modo Rec
 var rec_entries: Array = []     # o que a legenda mostra: [{id, name, rgb, category, count}]
 var _rec_layers: Array = []     # [tipo, camada] das áreas desenhadas no modo Recursos, na ordem das cores
 var _drawing_rec := false
+var _rec_places: Array = []     # os lugares desenhados no modo Recursos: é neles que o clique acerta
+var _all_places: Array = []     # Registry.Occurrences(0), relido só quando algo muda: um planeta tem milhares
+var _all_stamp := ""
 var hub
 var panel: ResourcePanel
 var layer                       # PlaceLayer dos pontos e dos nomes das áreas
@@ -41,7 +48,7 @@ var _key := 0
 var every_country := false       # com um país selecionado, o autor pediu para ver o mundo todo
 var _country := 0               # o país que filtra o painel (0 = nenhum)
 var _inside_key := ""
-var _inside := {}                # {occurrences: {id: true}, goods: {bem: true}} do país
+var _inside := {}                # {occurrences: {id: true}, goods: {bem: true}, count e reserve: {recurso: total}} do país
 
 
 func setup(domain_hub, resource_panel, place_layer, command_stack, territory_editor) -> void:
@@ -52,7 +59,10 @@ func setup(domain_hub, resource_panel, place_layer, command_stack, territory_edi
 	territories = territory_editor
 	if not hub.usable:
 		return
-	commands.changed.connect(refresh)
+	commands.changed.connect(func() -> void:
+		_all_stamp = ""
+		refresh())
+	panel.minerals_requested.connect(add_minerals)
 	# Outro país selecionado (ou nenhum) muda o que o painel mostra.
 	hub.sheet_loaded.connect(func(_sheet: Dictionary, _geo: Dictionary) -> void: _selection_changed.call_deferred())
 	hub.selection_cleared.connect(func() -> void: _selection_changed.call_deferred())
@@ -268,12 +278,17 @@ func focus() -> void:
 	if o.is_empty() or not focus_map.is_valid():
 		return
 	if o.kind == "ponto":
-		focus_map.call(EvronGeo.dir(o.lat, o.lon), 1.0 + 2.5 * 150.0 / EvronGeo.RADIUS_KM)
+		focus_map.call(EvronGeo.dir(o.lat, o.lon), 1.0 + maxf(5.0 * _radius_km(o), 375.0) / EvronGeo.RADIUS_KM)
 	elif _centers.has(occurrence_id):
 		var c: Array = _centers[occurrence_id]
 		focus_map.call(c[0], 1.0 + 2.5 * maxf(sqrt(c[1] / PI), 150.0) / EvronGeo.RADIUS_KM)
 	else:
 		panel.show_message("Essa área ainda não foi pintada.")
+
+
+## O raio do círculo com a área do lugar (0 = é só um ponto).
+static func _radius_km(o: Dictionary) -> float:
+	return sqrt(float(o.area_km2) / PI)
 
 
 func cancel_click() -> void:
@@ -306,16 +321,85 @@ func set_rec_visible(id: int, shown: bool) -> void:
 	else:
 		rec_hidden[id] = true
 	if rec:
-		_draw_rec()
 		refresh()
 
 
+func set_all_rec_visible(shown: bool) -> void:
+	rec_hidden.clear()
+	if not shown:
+		for t in rec_entries:
+			rec_hidden[int(t.id)] = true
+	if rec:
+		refresh()
+
+
+func _places() -> Array:
+	var stamp: String = hub.registry.OccurrenceStamp()
+	if stamp != _all_stamp:
+		_all_stamp = stamp
+		_all_places = hub.registry.Occurrences(0)
+	return _all_places
+
+
+## O que o modo Recursos desenha: os pontos dos recursos ligados, uma vez por jazida (com todos os minerais dela), os do autor antes e os
+## maiores primeiro.
+func _rec_shown() -> Array:
+	var sites := {}
+	for o in _places():
+		if o.kind != "ponto" or rec_hidden.has(int(o.type_id)):
+			continue
+		var key = int(o.id) if o.deposit == "" else [o.lat, o.lon, o.deposit]
+		if sites.has(key):
+			sites[key].type += ", " + o.type
+		else:
+			sites[key] = o.duplicate()
+	var ranked := [[], [], [], [], [], []]
+	for o in sites.values():
+		ranked[5 if o.deposit == "" else ResourcePanel.SIZES.find(o.size)].append(o)
+	ranked.reverse()
+	return ranked.reduce(func(all, some): return all + some, []).slice(0, REC_LIMIT)
+
+
+## Os minerais do planeta, uma vez só, num desfazer só. Onde o autor afundou a terra não entra nada.
+func add_minerals() -> void:
+	if not can_add_minerals():
+		return
+	panel.minerals_button.disabled = true
+	panel.show_message("Procurando os minerais do planeta…")
+	await panel.get_tree().process_frame
+	await panel.get_tree().process_frame  # o aviso aparece antes da conta
+	panel.minerals_button.disabled = false
+	var made := PlanetWriter.minerals(EvronMaps.directory().trim_suffix("/"))
+	var why: String = made[1]
+	if why == "":
+		var sites: Array = JSON.parse_string(made[0]).filter(func(s): return s.tipo == "petroleo" or terrain.HeightAt(EvronGeo.dir(s.lat, s.lon)) >= 0.0)
+		hub.registry.BeginRecord()
+		var result = hub.registry.ImportMinerals(JSON.stringify(sites))
+		var edit = hub.registry.EndRecord()
+		why = result if result is String else "veja o log"
+		if edit != null:
+			commands.push("pôr os minerais do planeta", edit)
+	panel.show_message("" if why == "" else "Não deu para pôr os minerais: %s." % why)
+
+
+## Um planeta novo chega com as jazidas num arquivo: a primeira abertura as grava, e só ela.
+func receive_minerals() -> void:
+	var path := EvronMaps.directory() + PlanetWriter.MINERALS
+	if EvronMaps.world == "" or not hub.usable or not FileAccess.file_exists(path):
+		return
+	if not hub.registry.HasMinerals() and hub.registry.ImportMinerals(FileAccess.get_file_as_string(path)) != "":
+		push_warning("Os minerais do planeta não entraram; o botão da janela Recursos tenta de novo.")
+	DirAccess.remove_absolute(path)
+
+
+func can_add_minerals() -> bool:
+	return EvronMaps.world != "" and EvronMaps.world_info(EvronMaps.world).get("origem", {}).has("semente") and not hub.registry.HasMinerals()
+
+
 func _draw_rec() -> void:
-	var occurrences: Array = hub.registry.Occurrences(0)
 	var areas := {}
-	for o in occurrences:
-		if o.kind == "area":
-			areas[int(o.type_id)] = true
+	for id in hub.registry.ExtractedGoods():
+		areas[int(id)] = true
 	rec_entries = []
 	_rec_layers = []
 	var layers: Array[TerritoryScript] = []
@@ -343,17 +427,15 @@ func _draw_rec() -> void:
 
 ## O clique no modo Recursos: um ponto perto ou a área sob o clique abre o recurso (e o lugar) no painel. true = era de um recurso.
 func _rec_click(n: Vector3, tolerance_km: float) -> bool:
-	var ll := EvronGeo.lat_lon(n)
 	var picked_type := 0
 	var picked := 0
-	for t in rec_entries:
-		if rec_hidden.has(int(t.id)):
-			continue
-		var hits: PackedInt64Array = hub.registry.PointsAt(int(t.id), ll.x, ll.y, tolerance_km)
-		if not hits.is_empty():
-			picked_type = int(t.id)
-			picked = hits[0]
-			break
+	var nearest := INF
+	for o in _rec_places:
+		var km := EvronGeo.distance_km(n, EvronGeo.dir(o.lat, o.lon))
+		if km < nearest and km <= maxf(tolerance_km, _radius_km(o)):
+			nearest = km
+			picked_type = int(o.type_id)
+			picked = int(o.id)
 	if picked == 0:
 		for pair in _rec_layers:
 			var owner: int = pair[1].OwnerAt(n)
@@ -394,6 +476,10 @@ func click(n: Vector3, tolerance_km: float) -> bool:
 		_apply("mover ponto", hub.registry.MovePoint(occurrence_id, ll.x, ll.y))
 		return true
 	var hits: PackedInt64Array = hub.registry.PointsAt(type_id, ll.x, ll.y, tolerance_km)
+	if hits.is_empty():  # longe dos centros: a jazida em cuja área o clique caiu
+		for o in hub.registry.Occurrences(type_id):
+			if o.deposit != "" and EvronGeo.distance_km(n, EvronGeo.dir(o.lat, o.lon)) <= _radius_km(o):
+				hits.append(int(o.id))
 	var picked := 0
 	if not hits.is_empty():
 		# Cliques repetidos no mesmo lugar passam por todos os pontos que se sobrepõem.
@@ -431,7 +517,7 @@ func _inside_of(country: int) -> Dictionary:
 		if area_layer != null:
 			layers[good] = area_layer
 			versions.append(area_layer.Version)
-	versions.append(hub.registry.Occurrences(0).map(func(o): return [o.id, o.lat, o.lon]).hash())
+	versions.append(hub.registry.OccurrenceStamp())
 	var activities: Array = []
 	for place in hub.registry.Settlements():
 		activities.append([place.id, place.lat, place.lon, hub.registry.Activities(int(place.id)).size(), hub.registry.Stock(int(place.id)).size()])
@@ -444,6 +530,16 @@ func _inside_of(country: int) -> Dictionary:
 		for kind in _inside:
 			for id in found[kind]:
 				_inside[kind][int(id)] = true
+		_inside["count"] = {}
+		_inside["reserve"] = {}
+		_inside["area"] = {}
+		for o in _places():
+			if _inside.occurrences.has(int(o.id)):
+				var type := int(o.type_id)
+				_inside.count[type] = _inside.count.get(type, 0) + 1
+				_inside.area[type] = _inside.area.get(type, 0.0) + o.area_km2
+				if not is_nan(o.reserve):
+					_inside.reserve[type] = _inside.reserve.get(type, 0.0) + o.reserve
 	return _inside
 
 
@@ -468,21 +564,23 @@ func refresh() -> void:
 			# O lugar escolhido fica na lista mesmo fora do país: uma área nova ainda não tem pintura.
 			mine = mine.filter(func(o): return inside.occurrences.has(int(o.id)) or int(o.id) == occurrence_id)
 		_measure(mine)
+		_find_countries(mine)
+		panel.minerals_button.visible = can_add_minerals()
 		var rows: Array = hub.registry.ResourceTypes(panel.query.text)
+		var areas: Dictionary = hub.registry.DepositAreas()
 		var uses := {}  # bem -> os perfis que o produzem: o estado de um fabricado na lista e a aba Produção dele
 		for profile in hub.registry.Profiles():
 			for x in profile.goods:
 				uses.get_or_add(int(x.good_id), []).append(String(profile.name))
 		for t in rows:
 			t["profiles"] = uses.get(int(t.id), []).size()
+			t["area_km2"] = areas.get(int(t.id), 0.0)
 		if not inside.is_empty():
-			var places := {}  # recurso -> quantos lugares dele estão no país
-			for o in hub.registry.Occurrences(0):
-				if inside.occurrences.has(int(o.id)):
-					places[int(o.type_id)] = places.get(int(o.type_id), 0) + 1
-			rows = rows.filter(func(t): return places.has(int(t.id)) or inside.goods.has(int(t.id)))
+			rows = rows.filter(func(t): return inside.count.has(int(t.id)) or inside.goods.has(int(t.id)))
 			for t in rows:
-				t["count"] = places.get(int(t.id), 0)
+				t["count"] = inside.count.get(int(t.id), 0)
+				t["reserve"] = inside.reserve.get(int(t.id), NAN)
+				t["area_km2"] = inside.area.get(int(t.id), 0.0)
 				t["made_here"] = inside.goods.has(int(t.id))
 		panel.show_country("" if _country == 0 else String(hub.registry.Name(_country)), every_country)
 		panel.show_types(rows, type_id)
@@ -493,7 +591,8 @@ func refresh() -> void:
 			var t: int = clock.shown() if clock != null else 9223372036854775807
 			panel.show_made(uses.get(type_id, []),
 				hub.registry.GoodMakers(type_id, t), current.unit)
-		shown = mine
+		shown = mine.duplicate()
+		shown.sort_custom(func(a, b): return ResourcePanel.SIZES.find(a.size) > ResourcePanel.SIZES.find(b.size))  # o nome dos maiores tem preferência
 		if generator != null:
 			generator.show_type(type_id)
 			if generator.active():  # na prévia, as geradas que vão sair somem
@@ -503,7 +602,8 @@ func refresh() -> void:
 	var renewables := {}
 	if rec_view:
 		_draw_rec()  # desfazer e refazer também mudam as áreas
-		shown = hub.registry.Occurrences(0).filter(func(o): return o.kind == "ponto" and not rec_hidden.has(int(o.type_id)))
+		_rec_places = _rec_shown()
+		shown = _rec_places
 		for t in rec_entries:
 			units[int(t.id)] = String(t.unit)
 			if t.renewable:
@@ -523,12 +623,17 @@ func refresh() -> void:
 		else:
 			continue
 		var title: String = o.type if o.name == "" else "%s · %s" % [o.name, o.type]
-		if rec_view:  # no modo Recursos, a quantidade vai junto do nome (sem ela, ninguém extrai)
+		if rec_view and o.deposit != "":
+			title = "%s: %s" % [o.deposit, o.type]
+		elif rec_view:  # no modo Recursos, a quantidade vai junto do nome (sem ela, ninguém extrai)
 			var reserve := float(o.get("reserve", NAN))
 			title += " · " + ("renovável" if renewables.has(int(o.type_id)) else "sem quantidade" if is_nan(reserve) else ResourcePanel._plain(reserve) + (" " + units.get(int(o.type_id), "") if units.get(int(o.type_id), "") != "" else ""))
 		var color := ResourcePanel._color(o.rgb)
 		items.append({"place_id": o.id, "lat": at.x, "lon": at.y, "radius_km": 0.0,
 			"color": Color.WHITE if int(o.id) == occurrence_id else color, "label": ("◆ " if o.kind == "ponto" else "") + title})
+		if o.deposit != "" and terrain != null:
+			items[-1]["fill"] = color
+			items[-1]["outline"] = terrain.Outline(EvronGeo.dir(o.lat, o.lon), o.area_km2)
 	if panel.visible and generator != null:
 		if generator.review.active():
 			items = []  # na avaliação às cegas, o que já existe revelaria quais lugares vêm da regra
@@ -537,6 +642,19 @@ func refresh() -> void:
 	if key != _key:
 		_key = key
 		layer.show_items(items)
+
+
+## O país de cada lugar, pelo território pintado embaixo dele (null = ninguém).
+func _find_countries(mine: Array) -> void:
+	var countries = territories.layer("pais")
+	var names := {0: null}
+	for o in mine:
+		var owner := 0
+		if countries != null and (o.kind == "ponto" or _centers.has(int(o.id))):
+			owner = int(countries.OwnerAt(EvronGeo.dir(o.lat, o.lon) if o.kind == "ponto" else _centers[int(o.id)][0]))
+		if not names.has(owner):
+			names[owner] = String(hub.registry.Name(owner))
+		o["country"] = names[owner]
 
 
 ## Põe em cada área o tamanho pintado e acha os centros (a varredura do mapa só se repete quando a camada muda).
@@ -553,7 +671,8 @@ func _measure(mine: Array) -> void:
 			_centers_key = key
 			_centers = map.Centroids()
 	for o in mine:
-		o["area_km2"] = map.AreaKm2(int(o.id)) if map != null and o.kind == "area" else 0.0
+		if o.kind == "area":
+			o["area_km2"] = map.AreaKm2(int(o.id)) if map != null else 0.0
 
 
 ## O mapa mostra a camada do recurso escolhido enquanto o painel está aberto; depois volta ao que estava.
@@ -561,12 +680,17 @@ func show_map() -> void:
 	var current: String = territories.territory_level
 	if territories.painting_territory or territories.drafting:
 		return
-	if panel.visible and type_id != 0:
+	# Abrir a camada de um recurso ocupa ~16 MB até fechar o mundo: os minerais do planeta são só pontos e não precisam dela.
+	if panel.visible and type_id != 0 and not _only_points():
 		if not TerritoryEditor.is_resource(current):
 			_back_level = current
 		territories.show_level(level())
 	elif TerritoryEditor.is_resource(current):
 		territories.show_level(_back_level)
+
+
+func _only_points() -> bool:
+	return hub.registry.IsMineral(type_id) and not Array(hub.registry.ExtractedGoods()).has(type_id)
 
 
 ## Sai da pintura de uma área (a de um país, em andamento, não é assunto dos recursos).

@@ -510,7 +510,7 @@ static func clear_box(box: Control) -> void:
 
 ## 28009711 -> "28 mi"; 15098515221 -> "15,1 bi".
 static func short_number(v: float) -> String:
-	for step in [[1e9, 1e9, "bi"], [1e6, 1e6, "mi"], [1e4, 1e3, "mil"]]:
+	for step in [[1e12, 1e12, "tri"], [1e9, 1e9, "bi"], [1e6, 1e6, "mi"], [1e4, 1e3, "mil"]]:
 		if v >= step[0]:
 			var x: float = v / step[1]
 			var text := str(roundi(x)) if x >= 100.0 else ("%.1f" % x).trim_suffix(".0").replace(".", ",")

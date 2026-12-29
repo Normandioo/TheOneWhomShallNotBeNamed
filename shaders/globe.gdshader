@@ -15,6 +15,14 @@ uniform bool experimental = false;
 uniform sampler2D layer_linear : source_color, filter_linear_mipmap_anisotropic, repeat_enable; // camada atual, valores contínuos
 uniform sampler2D layer_nearest : source_color, filter_nearest, repeat_enable; // a mesma camada, para categorias
 uniform bool nearest = false;
+uniform bool flow_on = false;    // vento ou correntes: traços que correm no sentido do fluxo
+uniform sampler2DArray flow_map : filter_linear, repeat_enable;  // R = leste, G = norte, 0,5 = parado (±4); uma fatia por mês (correntes: uma só)
+uniform float month = 0.0;       // 0 = meados de janeiro, 0..12
+uniform bool monthly_on = false; // a camada de imagem muda com o mês
+uniform sampler2DArray layer_months : source_color, filter_linear, repeat_enable;
+uniform bool ice_on = false;     // gelo no mar, por mês
+uniform sampler2DArray ice_months : filter_linear, repeat_enable;
+uniform bool flow_land = false;  // o vento também corre sobre a terra
 // Rios com largura em metros (tools/build_rivers.py; GlobeMaterial liga rivers_on quando os arquivos existem).
 uniform bool rivers_on = false;
 uniform sampler2D river_offset : filter_linear, repeat_enable; // km (leste, norte) até a linha central do rio
@@ -36,6 +44,7 @@ varying vec3 obj_pos;
 // Mapa plano: a mesma malha (uma grade de lat/lon com UV equiretangular) desdobrada no plano z = 0, com x = lon · raio e y = lat · raio.
 // O fragmento continua lendo a direção da esfera (obj_pos): é o mesmo mapa, só a geometria muda.
 uniform float flat_map = 0.0;
+uniform float relief_3d = 0.0;  // quantas vezes a altura da terra é exagerada na forma do globo (0 = esfera lisa)
 // Onde a água editada difere da do Gleba, costa e lagos (Terrain.CoastChangeImage): 1 = virou terra, 0,5 = virou água. Os mapas de imagem seguem a costa nova.
 uniform sampler2D coast_change : hint_default_black, filter_nearest, repeat_enable;
 // A mesma máscara com filtro e mipmaps: quanto de cada ponto mudou, sem os degraus de 10 km na borda da área editada.
@@ -168,9 +177,9 @@ vec3 political_sea_tint(vec2 uv, float dist_km, out float amount) {
 }
 
 vec3 political_style(vec3 n, vec2 uv, float h, vec2 frag) {
-	vec2 c = textureLod(coast_map, vec2(uv.x, clamp(uv.y, 0.0, 1.0)), 0.0).rg;
-	float d = c.r;
-	float km_px = max(fwidth(d), 0.001);  // km por pixel de tela (o campo é uma distância)
+	vec3 c = coast_sample(uv);
+	float d = c.x;
+	float km_px = c.z;  // km por pixel de tela
 	float line, sub;
 	int id = political_owner(uv, 1.4, max(d, 0.0), line, sub);
 	// Terra (estilo Europa Universalis): o país (ou a terra sem dono, pergaminho claro) com manchas suaves, as montanhas mais cinzentas, a borda por
@@ -214,7 +223,7 @@ vec3 political_style(vec3 n, vec2 uv, float h, vec2 frag) {
 		}
 	}
 	// Água: mar pela profundidade com manchas; lago de cor fixa; halo claro na costa; perto da costa a água pega a cor do país dono.
-	bool lake = c.g > 0.5;
+	bool lake = c.y > 0.5 || (c.y > 0.0 && h >= 0.0);  // na beira a marca cai abaixo de 0,5, e a água acima do nível do mar virava mar raso
 	float dist = max(-d, 0.0);
 	vec3 water = lake ? vec3(0.122, 0.306, 0.353) : sea_ramp(-h);
 	float sea_patch = pol_noise(uv, vec2(120.0, 60.0)) * 0.6 + pol_noise(uv, vec2(420.0, 210.0)) * 0.4 - 0.5;
@@ -232,11 +241,45 @@ vec3 political_style(vec3 n, vec2 uv, float h, vec2 frag) {
 
 void vertex() {
 	obj_pos = VERTEX;
+	if (relief_3d > 0.0 && flat_map < 0.5) {
+		VERTEX *= 1.0 + max(textureLod(height_map, UV, 1.0).r, 0.0) * relief_3d / 6371000.0;
+	}
 	if (flat_map > 0.5) {
 		float r = length(VERTEX);
 		VERTEX = vec3((UV.x - 0.5) * TAU * r, (0.5 - UV.y) * PI * r, 0.0);
 		NORMAL = vec3(0.0, 0.0, 1.0);
 	}
+}
+
+// O valor entre o mês atual e o seguinte.
+vec4 between_months(sampler2DArray maps, vec2 uv) {
+	float count = float(textureSize(maps, 0).z);
+	float m = mod(month, count);
+	vec2 at = vec2(uv.x, clamp(uv.y, 0.0, 1.0));
+	return mix(textureLod(maps, vec3(at, floor(m)), 0.0), textureLod(maps, vec3(at, mod(floor(m) + 1.0, count)), 0.0), fract(m));
+}
+
+vec3 sea_ice(vec3 col, vec2 uv, float h) {
+	if (!ice_on || h >= 0.0) {
+		return col;
+	}
+	return mix(col, vec3(0.78, 0.84, 0.88), 0.94 * between_months(ice_months, uv).r);
+}
+
+// Fundo das camadas de vento e correntes dos planetas gerados: claro, com faixas pela força do fluxo e a costa em linha.
+// As linhas que correm por cima são outra malha (flow_lines.gdshader).
+vec3 flow_background(vec2 uv, float h) {
+	float speed = length((between_months(flow_map, uv).rg * 255.0 - 127.5) / 31.875);
+	float s = clamp(speed * 1.3, 0.0, 3.0);
+	float edge = max(fwidth(s), 0.001);
+	float level = floor(s) + smoothstep(1.0 - edge, 1.0, fract(s));
+	vec3 sea = mix(vec3(0.62, 0.71, 0.83), vec3(0.47, 0.57, 0.76), clamp(level / 3.0, 0.0, 1.0));
+	vec3 ground = flow_land ? mix(sea, vec3(0.93, 0.96, 0.99), 0.3) : vec3(0.93, 0.96, 0.99);
+	vec3 c = coast_sample(uv);
+	float d = (c.x != 0.0 || c.y != 0.0) ? c.x : (h >= 0.0 ? 80.0 : -80.0);
+	float km_px = max(c.z, 0.001);
+	vec3 col = mix(sea, ground, smoothstep(-0.5 * km_px, 0.5 * km_px, d));
+	return mix(col, vec3(0.29, 0.37, 0.48), 0.9 * (1.0 - smoothstep(0.5, 1.2, abs(d) / km_px)));
 }
 
 void fragment() {
@@ -332,11 +375,23 @@ void fragment() {
 			col = mix(col, mix(water, pow(ground, vec3(2.2)), land), changed);
 		}
 	}
-	if (mode == 4) {
+	if (monthly_on && mode == 0) {
+		col = between_months(layer_months, uv).rgb;
+	}
+	if (mode != 4 && !flow_on) {
+		col = sea_ice(col, uv, h);
+	}
+	if (flow_on && mode == 0) {
+		// Cor de mapa, sem o sol: como a do político.
+		vec3 m = river_highlight(uv, sea_ice(flow_background(uv, h), uv, h), vec3(0.20, 0.45, 0.75));
+		ALBEDO = vec3(0.0);
+		ROUGHNESS = 1.0;
+		EMISSION = pow(m, vec3(2.2));
+	} else if (mode == 4) {
 		// Cor pronta, com a luz de mapa já dentro: vai na emissão, sem o sol (só um leve escurecer na borda do disco).
 		float r = terrain_river_at(uv);
 		vec3 m = mix(political_style(n, uv, h, FRAGCOORD.xy), vec3(0.478, 0.663, 0.714), smoothstep(0.12, 0.35, r));
-		m = river_highlight(uv, m, vec3(0.05, 0.40, 0.90));
+		m = river_highlight(uv, sea_ice(m, uv, h), vec3(0.05, 0.40, 0.90));
 		ALBEDO = vec3(0.0);
 		ROUGHNESS = 1.0;
 		EMISSION = brush_preview(n, pow(m, vec3(2.2))) * mix(0.8, 1.0, clamp(dot(NORMAL, VIEW), 0.0, 1.0));

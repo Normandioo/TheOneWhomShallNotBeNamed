@@ -109,8 +109,10 @@ def ramp_t(rgb, stops):
     """Posição 0..1 de cada cor numa escala de cores (9 pontos interpolados para 256), pela cor mais próxima."""
     x = np.linspace(0, 1, 256)
     lut = np.stack([np.interp(x, np.linspace(0, 1, 9), stops[:, c]) for c in range(3)], 1) * 255
-    u, inv = np.unique(rgb.reshape(-1, 3), axis=0, return_inverse=True)
-    t = ((u[:, None, :].astype(np.float32) - lut[None]) ** 2).sum(-1).argmin(1) / 255.0
+    wide = rgb.astype(np.uint32)  # chave inteira: np.unique por linha leva ~10 s por mapa
+    keys, inv = np.unique(wide[..., 0] << 16 | wide[..., 1] << 8 | wide[..., 2], return_inverse=True)
+    u = np.stack([keys >> 16, (keys >> 8) & 255, keys & 255], -1).astype(np.float32)
+    t = ((u[:, None, :] - lut[None]) ** 2).sum(-1).argmin(1) / 255.0
     return t[inv.ravel()].reshape(rgb.shape[:2]).astype(np.float32)
 
 

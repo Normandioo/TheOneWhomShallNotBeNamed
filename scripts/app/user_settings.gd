@@ -14,9 +14,10 @@ const OPTIONS := {
 }
 ## O que o jogo lembra por conta própria ("Restaurar padrões" não mexe).
 const MEMORY := {
+	"world": "",  # a pasta do mundo aberto em user://mundos ("" = Evron)
 	"tutorial_asked": false, "seen_tools": [],
 	"menu_open": false, "legend": true, "country_names": true, "rivers": false, "area_overlay": "",
-	"map_layer": 0, "map_level": "pais", "map_subdivisions": false,
+	"cursor_info": true, "map_layer": 0, "map_level": "pais", "map_subdivisions": false,
 }
 
 var path := ""

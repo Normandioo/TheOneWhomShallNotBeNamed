@@ -183,6 +183,41 @@ const MODES := {"image": 0, "altitude": 1, "natural": 2, "tiles": 0, "season": 3
 const MapLayers = preload("res://scripts/ui/map_layers.gd")
 
 var _season_loaded := false
+var flow_vectors: Image  # a direção do vento ou das correntes da camada atual, no mês atual (null = camada sem fluxo)
+var month := 0.0          # posição no ano, 0 = meados de janeiro, 0..12 (os planetas gerados têm mapas por mês)
+var _flow_months: Array[Image] = []
+var _ice_on := false
+
+
+## Uma imagem com os meses empilhados (cada um com metade da largura de altura) em fatias; uma só, se não for empilhada.
+static func _slices(image: Image) -> Array[Image]:
+	var out: Array[Image] = []
+	var tall := image.get_width() / 2
+	for i in image.get_height() / tall:
+		out.append(image.get_region(Rect2i(0, i * tall, image.get_width(), tall)))
+	return out
+
+
+static func _array(slices: Array[Image]) -> Texture2DArray:
+	var texture := Texture2DArray.new()
+	texture.create_from_images(slices)
+	return texture
+
+
+func set_month(position: float) -> void:
+	month = position
+	material.set_shader_parameter("month", position)
+	if not _flow_months.is_empty():
+		flow_vectors = _flow_months[roundi(position) % _flow_months.size()]
+
+
+## Gelo no mar dos planetas gerados (sobreposição). Devolve false se o mundo não tem.
+func set_sea_ice(on: bool) -> bool:
+	_ice_on = on
+	var ice: Image = EvronMaps.load_layer("Gelo mensal.png") if on and EvronMaps.world != "" else null
+	material.set_shader_parameter("ice_on", ice != null)
+	material.set_shader_parameter("ice_months", _array(_slices(ice)) if ice != null else null)
+	return ice != null or not on
 
 
 ## Mostra a camada `layer` (uma entrada de MapLayers.LAYERS). A altitude calibrada não precisa de imagem.
@@ -191,6 +226,20 @@ func show_layer(layer: Dictionary) -> void:
 	material.set_shader_parameter("nearest", layer.get("nearest", false))
 	if layer["kind"] == "season" and not _load_season():
 		push_error("temperatura sazonal: rode python tools/import_maps.py (faltam os mapas em °C)")
+	# Vento e correntes dos planetas gerados: a direção por ponto, que o shader anima. O Evron (Gleba) só tem a imagem.
+	var flow: String = layer.get("flow", "")
+	var vectors: Image = EvronMaps.load_layer(flow) if flow != "" and FileAccess.file_exists(EvronMaps.directory() + flow) else null
+	_flow_months = []
+	if vectors != null:
+		_flow_months = _slices(vectors)
+	flow_vectors = null if vectors == null else _flow_months[roundi(month) % _flow_months.size()]  # o globo desenha as linhas a partir dele
+	material.set_shader_parameter("flow_on", vectors != null)
+	material.set_shader_parameter("flow_land", layer.get("flow_land", false))
+	material.set_shader_parameter("flow_map", _array(_flow_months) if vectors != null else null)
+	var monthly: bool = layer.get("monthly", false)
+	material.set_shader_parameter("monthly_on", monthly)
+	if not monthly:
+		material.set_shader_parameter("layer_months", null)
 	var file: String = layer.get("file", "")
 	if layer.has("fallback") and not FileAccess.file_exists(EvronMaps.directory() + file):
 		file = layer["fallback"]
@@ -204,6 +253,14 @@ func show_layer(layer: Dictionary) -> void:
 			material.set_shader_parameter("river_offset", null)
 			material.set_shader_parameter("river_width", null)
 	if file == "":
+		material.set_shader_parameter("layer_linear", null)
+		material.set_shader_parameter("layer_nearest", null)
+		layer_file = ""
+		return
+	if monthly:
+		var year := EvronMaps.load_layer(file)
+		if year != null:
+			material.set_shader_parameter("layer_months", _array(_slices(year)))
 		material.set_shader_parameter("layer_linear", null)
 		material.set_shader_parameter("layer_nearest", null)
 		layer_file = ""

@@ -114,6 +114,11 @@ func register(module: Object) -> void:
 	_modules.append(module)
 
 
+## A cena está saindo: os módulos guardam o relógio, e o ciclo entre RefCounted nunca seria liberado.
+func drop_modules() -> void:
+	_modules.clear()
+
+
 ## Cadastra um evento futuro. Recusa id repetido e instante que não seja depois do presente.
 func schedule(id: String, at: int, event_name: String) -> bool:
 	if at <= now or _events.any(func(e: Dictionary) -> bool: return e["id"] == id):

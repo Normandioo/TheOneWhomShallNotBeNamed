@@ -37,6 +37,11 @@ static func july_weight(t: int) -> float:
 	return 1.0 - float(since_jul) / float(jan + Calendar.YEAR - jul)
 
 
+## Posição no ano em meses, 0 = 15 jan 12h (a âncora de janeiro), 0..12: o índice dos mapas mensais dos planetas gerados.
+static func year_month(t: int) -> float:
+	return float(posmod(t - Calendar.to_seconds(0, 1, 15, 12), Calendar.YEAR)) / float(Calendar.YEAR) * 12.0
+
+
 ## {state, value, unit, saturated, source, uncertainty, date} em n no instante t; sem dado devolve só
 ## {state: "indisponível", date}. saturated = o resultado depende de uma referência cortada em −20 °C (o real é menor ou igual).
 func value_at(n: Vector3, t: int) -> Dictionary:

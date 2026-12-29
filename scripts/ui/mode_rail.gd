@@ -7,6 +7,7 @@ extends PanelContainer
 const UiKit = preload("res://scripts/ui/ui_kit.gd")
 const UiIcons = preload("res://scripts/ui/ui_icons.gd")
 const MapLayers = preload("res://scripts/ui/map_layers.gd")
+const EvronMaps = preload("res://scripts/data/evron_maps.gd")
 
 signal layer_selected(index: int)
 signal level_selected(level: String)  # "pais", "religiao"...: o mapa político nesse nível
@@ -113,12 +114,27 @@ func _group(box: Container, group: String, icon_name: String, label: String) -> 
 	_group_buttons[group] = b
 	_items[group] = {}
 	box.add_child(b)
+	_fill_group(group)
+
+
+func _fill_group(group: String) -> void:
+	var b: MenuButton = _group_buttons[group]
+	var popup := b.get_popup()
+	popup.clear()
+	_items[group] = {}
 	for i in MapLayers.LAYERS.size():
-		if MapLayers.LAYERS[i]["group"] == group:
-			var popup := b.get_popup()
+		if MapLayers.LAYERS[i]["group"] == group and EvronMaps.has_layer(MapLayers.LAYERS[i]):
 			var id := popup.item_count
 			popup.add_item(MapLayers.LAYERS[i]["menu"], id)
 			_items[group][id] = i
+	b.visible = not _items[group].is_empty()
+
+
+## Um mapa apareceu com o mundo aberto (o satélite de um planeta novo): refaz as listas.
+func refresh_layers() -> void:
+	for group in _group_buttons:
+		_fill_group(group)
+	_refresh()
 
 
 func _on_item(id: int, group: String) -> void:

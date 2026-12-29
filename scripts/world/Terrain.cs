@@ -166,6 +166,35 @@ public partial class Terrain : RefCounted
 
     public float HeightAt(Vector3 n) => H[PixelOf(n)];
 
+    /// O contorno irregular de uma área de km2 em volta de n, sempre o mesmo para o mesmo lugar. Para na margem: o que está em terra não
+    /// entra na água, nem o contrário. shortcut: o pedaço cortado pela margem não é compensado do outro lado; ali o desenho é menor que o número.
+    public Vector3[] Outline(Vector3 n, double km2)
+    {
+        n = n.Normalized();
+        var u = n.Cross(Math.Abs(n.Y) < 0.99f ? Vector3.Up : Vector3.Right).Normalized();
+        var v = n.Cross(u);
+        double radius = Math.Sqrt(km2 / Math.PI) / EvronGeo.RadiusKm;
+        double seed = Math.Abs(n.X * 127.1 + n.Y * 311.7 + n.Z * 74.7) * 10;
+        bool water = Water(PixelOf(n));
+        var ring = new Vector3[40];
+        for (int i = 0; i < ring.Length; i++)
+        {
+            double t = Math.Tau * i / ring.Length;
+            double a = radius * (1 + 0.24 * Math.Cos(2 * t + seed) + 0.13 * Math.Cos(3 * t + 2.3 * seed) + 0.08 * Math.Cos(5 * t + 3.7 * seed) + 0.05 * Math.Cos(8 * t + 5.1 * seed));
+            var side = u * (float)Math.Cos(t) + v * (float)Math.Sin(t);
+            ring[i] = n;
+            int steps = Math.Max(6, (int)(a * EvronGeo.RadiusKm / 8));  // passos de até ~8 km, menos que um pixel do mapa
+            for (int k = 1; k <= steps; k++)
+            {
+                double b = a * k / steps;
+                var p = n * (float)Math.Cos(b) + side * (float)Math.Sin(b);
+                if (Water(PixelOf(p)) != water) break;
+                ring[i] = p;
+            }
+        }
+        return ring;
+    }
+
     // ---- costa (para o mapa político) ----
 
     public const float CoastMaxKm = 80f;  // até onde a distância à costa interessa (o halo e os anéis vão até ~40 km)
@@ -202,10 +231,9 @@ public partial class Terrain : RefCounted
     /// Água no pixel: mar (altitude abaixo de 0) ou lago.
     internal bool Water(int p) => H[p] < 0f || IsLake(p);
 
-    /// A costa para o mapa político, RGH (meia precisão): R = distância com sinal até a costa em km (+ terra, − água, até ±CoastMaxKm),
-    /// G = 1 em lago. Distância por chanfro com a largura real de cada linha (passos de 1 pixel e diagonais: erro de poucos %), suavizada
-    /// (gaussiana de 1,2 px: some a escada de pixels) e presa a ±0,5 px da original, então a costa desenhada não sai de meio pixel do dado
-    /// e ilhas e canais de 1 pixel ficam (como em tools/mapa_politico.py). Recalcular quando a altitude muda.
+    /// A costa para o mapa político, RGH (meia precisão): R = distância com sinal até a costa em km (+ terra, − água,
+    /// até ±CoastMaxKm), G = 1 em lago. A costa é um traçado em linhas (TraceCoast) pela altitude, esticado para sumir a
+    /// escada da grade; perto dele a distância é exata, e o zero entre os pixels segue a linha no zoom. Longe, chanfro.
     public Image? CoastImage()
     {
         try { return CoastImageCore(); }
@@ -276,47 +304,188 @@ public partial class Terrain : RefCounted
         }
         float[] toWater = null!, toLand = null!;
         System.Threading.Tasks.Parallel.Invoke(() => toWater = Chamfer(true), () => toLand = Chamfer(false));
-        var raw = toWater;  // no mesmo vetor: menos 33 MB de pico
-        for (int i = 0; i < n; i++) if (water[i]) raw[i] = -toLand[i];
-
-        // Gaussiana separável (σ = 1,2 px, raio 3), com a volta na longitude; depois presa a ±0,5 px da original.
-        var k = new float[7];
-        for (int j = -3; j <= 3; j++) k[j + 3] = (float)Math.Exp(-j * j / (2 * 1.2 * 1.2));
-        float ks = 0;
-        foreach (var v in k) ks += v;
-        for (int j = 0; j < 7; j++) k[j] /= ks;
-        var tmp = toLand;  // já não é preciso depois de raw
-        System.Threading.Tasks.Parallel.For(0, h, y =>
+        // Longe da costa vale o chanfro, que mede de centro a centro (meio pixel a mais que a distância até a costa).
+        // Perto dela, a distância exata até o traçado.
+        var dist = toWater;  // no mesmo vetor: menos 33 MB de pico
+        float half = 0.5f * dy;
+        for (int i = 0; i < n; i++)
         {
-            int row = y * w;
-            for (int x = 0; x < w; x++)
-            {
-                float s = 0;
-                for (int j = -3; j <= 3; j++)
-                {
-                    int xx = x + j;
-                    s += k[j + 3] * raw[row + (xx < 0 ? xx + w : xx >= w ? xx - w : xx)];
-                }
-                tmp[row + x] = s;
-            }
-        });
-        float half = (float)(0.5 * dyKm);
+            float d = water[i] ? toLand[i] : dist[i];
+            if (d < CoastMaxKm) d = Math.Max(d - half, 0f);
+            dist[i] = water[i] ? -d : d;
+        }
+        var near = toLand;   // já não é preciso: passa a guardar a distância ao traçado
+        Array.Fill(near, float.MaxValue);
+        NearestOnCoast(TraceCoast(water), near, dx, dy);
+        for (int i = 0; i < n; i++)
+            if (near[i] != float.MaxValue) dist[i] = water[i] ? -near[i] : near[i];
+
         ushort one = BitConverter.HalfToUInt16Bits((Half)1f), zero = BitConverter.HalfToUInt16Bits((Half)0f);
         var data = new byte[n * 4];  // escrito direto como ushort (RGH): sem cópia intermediária de 33 MB
         System.Threading.Tasks.Parallel.For(0, h, y =>
         {
             var halves = System.Runtime.InteropServices.MemoryMarshal.Cast<byte, ushort>(data.AsSpan());
-            int r0 = Math.Max(y - 3, 0), r6 = Math.Min(y + 3, h - 1);
             for (int x = 0; x < w; x++)
             {
-                float s = 0;
-                for (int j = -3; j <= 3; j++) s += k[j + 3] * tmp[Math.Clamp(y + j, r0, r6) * w + x];
                 int i = y * w + x;
-                halves[2 * i] = BitConverter.HalfToUInt16Bits((Half)Math.Clamp(s, raw[i] - half, raw[i] + half));
+                halves[2 * i] = BitConverter.HalfToUInt16Bits((Half)Math.Clamp(dist[i], -CoastMaxKm, CoastMaxKm));
                 halves[2 * i + 1] = IsLake(i) && H[i] >= 0f ? one : zero;
             }
         });
         return Image.CreateFromData(w, h, false, Image.Format.Rgh, data);
+    }
+
+    /// Um ponto do traçado da costa: fica na aresta entre dois centros de pixel vizinhos, um em terra e outro na água.
+    private struct CoastPoint
+    {
+        public float X, Y;            // em pixels, com o centro do pixel (i, j) em (i, j)
+        public float Fixed, Min;      // a coordenada presa da aresta e o começo do trecho em que a outra anda
+        public bool Vertical;         // aresta entre linhas (anda em Y) ou entre colunas (anda em X)
+        public int A, B;              // os vizinhos no traçado (-1 = nenhum)
+    }
+
+    /// A costa como linhas: onde a altitude cruza o nível do mar entre dois pixels, depois esticadas para sumir a
+    /// escada da grade. Cada ponto só anda na própria aresta, então nenhum pixel troca de lado.
+    private List<CoastPoint> TraceCoast(bool[] water)
+    {
+        int w = Size.X, h = Size.Y;
+        var points = new List<CoastPoint>();
+        var index = new Dictionary<int, int>();  // aresta (2·pixel + vertical) -> ponto
+
+        int Point(int x, int y, bool vertical)
+        {
+            int p = y * w + x, edge = 2 * p + (vertical ? 1 : 0);
+            if (index.TryGetValue(edge, out int k)) return k;
+            int q = vertical ? p + w : y * w + (x + 1) % w;
+            // Onde o nível do mar cai entre os dois. Lago (água acima de 0) não tem como dizer: no meio.
+            float land = H[water[p] ? q : p], sea = H[water[p] ? p : q];
+            float t = land >= 0f && sea < 0f ? land / (land - sea) : 0.5f;  // a partir do lado de terra
+            t = Math.Clamp(water[p] ? 1f - t : t, 0.02f, 0.98f);
+            points.Add(new CoastPoint
+            {
+                X = vertical ? x : x + t, Y = vertical ? y + t : y, Vertical = vertical,
+                Fixed = vertical ? x : y, Min = vertical ? y : x, A = -1, B = -1,
+            });
+            index[edge] = points.Count - 1;
+            return points.Count - 1;
+        }
+
+        void Link(int a, int b)
+        {
+            var pa = points[a];
+            if (pa.A < 0) pa.A = b; else pa.B = b;
+            points[a] = pa;
+            var pb = points[b];
+            if (pb.A < 0) pb.A = a; else pb.B = a;
+            points[b] = pb;
+        }
+
+        // Marching squares: cada quadrado de 4 centros liga as arestas em que a terra vira água.
+        Span<int> cut = stackalloc int[4];
+        for (int y = 0; y < h - 1; y++)
+            for (int x = 0; x < w; x++)
+            {
+                int xr = (x + 1) % w;
+                bool a = water[y * w + x], b = water[y * w + xr], c = water[(y + 1) * w + xr], d = water[(y + 1) * w + x];
+                if (a == b && b == c && c == d) continue;
+                int count = 0;
+                if (a != b) cut[count++] = Point(x, y, false);      // cima
+                if (b != c) cut[count++] = Point(xr, y, true);      // direita
+                if (c != d) cut[count++] = Point(x, y + 1, false);  // baixo
+                if (d != a) cut[count++] = Point(x, y, true);       // esquerda
+                if (count == 2) Link(cut[0], cut[1]);
+                else
+                {
+                    // Terra em diagonal: a altura média decide se ela se liga (ou a água).
+                    bool joinLand = H[y * w + x] + H[y * w + xr] + H[(y + 1) * w + xr] + H[(y + 1) * w + x] >= 0f;
+                    if (joinLand == !a) { Link(cut[0], cut[1]); Link(cut[2], cut[3]); }
+                    else { Link(cut[3], cut[0]); Link(cut[1], cut[2]); }
+                }
+            }
+
+        // Estica: cada ponto vai para a média dos vizinhos, sem sair da sua aresta. Um degrau longo vira uma reta.
+        // Coordenada que anda (u) e a fixa em vetores soltos: 40 passos sobre centenas de milhares de pontos.
+        int count2 = points.Count;
+        var all = points.ToArray();
+        var u = new float[count2];
+        for (int k = 0; k < count2; k++) u[k] = all[k].Vertical ? all[k].Y : all[k].X;
+        var next = new float[count2];
+        var chunks = System.Collections.Concurrent.Partitioner.Create(0, Math.Max(count2, 1));
+        for (int pass = 0; pass < 40; pass++)
+        {
+            System.Threading.Tasks.Parallel.ForEach(chunks, range =>
+            {
+                for (int k = range.Item1; k < Math.Min(range.Item2, count2); k++)
+                {
+                    ref readonly var p = ref all[k];
+                    float now = u[k];
+                    if (p.A >= 0 && p.B >= 0)
+                    {
+                        ref readonly var a = ref all[p.A];
+                        ref readonly var b = ref all[p.B];
+                        float ua = a.Vertical == p.Vertical ? u[p.A] : p.Vertical ? a.Y : a.X;
+                        float ub = b.Vertical == p.Vertical ? u[p.B] : p.Vertical ? b.Y : b.X;
+                        float mean = p.Vertical ? 0.5f * (ua + ub) : now + 0.5f * (WrapColumns(ua - now) + WrapColumns(ub - now));
+                        now = Math.Clamp(0.5f * (now + mean), p.Min + 0.02f, p.Min + 0.98f);
+                    }
+                    next[k] = now;
+                }
+            });
+            (u, next) = (next, u);
+        }
+        for (int k = 0; k < count2; k++)
+        {
+            var p = points[k];
+            if (p.Vertical) p.Y = u[k]; else p.X = u[k];
+            points[k] = p;
+        }
+        return points;
+    }
+
+    private float WrapColumns(float d) => d - MathF.Round(d / Size.X) * Size.X;
+
+    /// Para os pixels a até 3 linhas do traçado, a distância (km) ao trecho mais próximo.
+    private void NearestOnCoast(List<CoastPoint> points, float[] near, float[] dx, float dy)
+    {
+        int w = Size.X, h = Size.Y;
+        const int Reach = 3, Band = 32;
+        var bands = new List<int>[h / Band + 1];
+        for (int k = 0; k < bands.Length; k++) bands[k] = new List<int>();
+        for (int k = 0; k < points.Count; k++) bands[(int)points[k].Y / Band].Add(k);
+        for (int parity = 0; parity < 2; parity++)
+            System.Threading.Tasks.Parallel.For(0, (bands.Length - parity + 1) / 2, half =>
+            {
+                foreach (int k in bands[2 * half + parity]) Splat(k);
+            });
+
+        void Splat(int k)
+        {
+            var a = points[k];
+            for (int side = 0; side < 2; side++)
+            {
+                int other = side == 0 ? a.A : a.B;
+                if (other <= k) continue;  // cada trecho uma vez (e -1 = ponta solta no polo)
+                var b = points[other];
+                float bx = a.X + WrapColumns(b.X - a.X), by = b.Y;
+                int y0 = Math.Max((int)Math.Floor(Math.Min(a.Y, by)) - Reach, 0);
+                int y1 = Math.Min((int)Math.Ceiling(Math.Max(a.Y, by)) + Reach, h - 1);
+                for (int y = y0; y <= y1; y++)
+                {
+                    float sx = dx[y];
+                    int across = Math.Min((int)Math.Ceiling(Reach * dy / sx), 64);  // perto dos polos as colunas se apertam
+                    int x0 = (int)Math.Floor(Math.Min(a.X, bx)) - across, x1 = (int)Math.Ceiling(Math.Max(a.X, bx)) + across;
+                    float ex = (bx - a.X) * sx, ey = (by - a.Y) * dy, length = ex * ex + ey * ey;
+                    for (int x = x0; x <= x1; x++)
+                    {
+                        float px = (x - a.X) * sx, py = (y - a.Y) * dy;
+                        float t = length > 0f ? Math.Clamp((px * ex + py * ey) / length, 0f, 1f) : 0f;
+                        float d = MathF.Sqrt((px - t * ex) * (px - t * ex) + (py - t * ey) * (py - t * ey));
+                        int i = y * w + ((x % w) + w) % w;
+                        if (d < near[i]) near[i] = d;
+                    }
+                }
+            }
+        }
     }
 
     public float GetRiver(int idx) => R[idx] / 255f;

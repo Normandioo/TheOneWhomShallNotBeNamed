@@ -14,11 +14,20 @@ namespace Evron;
 public partial class Registry
 {
     public const string WorldFormat = "evron.world";
-    public const int WorldFormatVersion = 1;
+    public const int WorldFormatVersion = 3;  // 2: "base", o planeta por baixo das edições; 3: os mapas do planeta em maps/
+    private const string MapsPrefix = "maps/", PlanetHeight = "height_4096x2048.f32", PlanetInfo = "mundo.json";
+
+    // Só mapas: o nome vem de um manifesto que não é confiável, e a pasta do mundo também guarda o banco e o relógio.
+    static bool IsMapName(string name) => name != "" && Path.GetFileName(name) == name && !name.Contains(':')
+        && (name == PlanetInfo || Path.GetExtension(name) is ".png" or ".f32" or ".rgbaf" or ".rgh");
+
+    /// O SHA-256 da altitude de base do mundo aberto; "" = Evron. O banco só vale sobre ela.
+    public string WorldBase { get; set; } = "";
 
     /// Exporta o mundo aberto para a pasta dir (criada se faltar). clockPath: o salvamento do relógio ("" ou inexistente = sem relógio).
+    /// mapsDir: a pasta de um planeta gerado, para a exportação levar os mapas dele ("" = sem mapas).
     /// Devolve "" se deu certo, senão o motivo.
-    public string ExportWorld(string dir, string clockPath)
+    public string ExportWorld(string dir, string clockPath, string mapsDir)
     {
         string? staging = null;
         try
@@ -37,10 +46,25 @@ public partial class Registry
                 File.Copy(clockPath, clock);
                 files["clock.json"] = Describe(clock);
             }
+            if (mapsDir != "")
+            {
+                Directory.CreateDirectory(Path.Combine(staging, "maps"));
+                foreach (var source in Directory.GetFiles(mapsDir))
+                {
+                    string name = Path.GetFileName(source);
+                    if (!IsMapName(name)) continue;
+                    string copy = Path.Combine(staging, "maps", name);
+                    File.Copy(source, copy);
+                    files[MapsPrefix + name] = Describe(copy);
+                }
+                if (!files.ContainsKey(MapsPrefix + PlanetHeight) || !files.ContainsKey(MapsPrefix + PlanetInfo))
+                    return "faltam a altitude ou o mundo.json do planeta";
+            }
             var manifest = new JsonObject
             {
                 ["format"] = WorldFormat,
-                ["format_version"] = WorldFormatVersion,
+                ["format_version"] = mapsDir != "" ? WorldFormatVersion : WorldBase == "" ? 1 : 2,  // assim um programa antigo aceita o Evron e recusa os outros
+                ["base"] = WorldBase,
                 ["schema_version"] = _db.SchemaVersion(),
                 ["exported_at"] = DateTimeOffset.UtcNow.ToUnixTimeSeconds(),
                 ["files"] = files,
@@ -59,9 +83,7 @@ public partial class Registry
             {
                 try
                 {
-                    foreach (var file in new[] { "world.sqlite", "clock.json", "manifest.json" })
-                        File.Delete(Path.Combine(staging, file));
-                    Directory.Delete(staging);
+                    Directory.Delete(staging, true);  // a pasta temporária é nossa (nome com GUID)
                 }
                 catch (IOException) { }
                 catch (UnauthorizedAccessException) { }
@@ -81,11 +103,18 @@ public partial class Registry
             if (manifest == null || (string?)manifest["format"] != WorldFormat) return "não é um mundo do Evron";
             if ((int?)manifest["format_version"] is not int fv || fv > WorldFormatVersion) return "formato de uma versão mais nova do Evron";
             if (manifest["files"] is not JsonObject files || files["world.sqlite"] == null) return "o manifesto não lista o world.sqlite";
+            string madeOn = (string?)manifest["base"] ?? "";
+            if (files.ContainsKey(MapsPrefix + PlanetHeight))  // traz o planeta: entra como um mundo novo
+            {
+                if (!files.ContainsKey(MapsPrefix + PlanetInfo)) return "falta o mundo.json do planeta";
+                if ((string?)files[MapsPrefix + PlanetHeight]?["sha256"] != madeOn) return "a altitude do planeta não é a do banco";
+            }
+            else if (madeOn != WorldBase) return "ele foi feito sobre outro planeta: abra esse planeta antes de importar";
             if (File.Exists(Path.Combine(dir, "clock.json")) && !files.ContainsKey("clock.json"))
                 return "clock.json existe, mas não está listado no manifesto";
             foreach (var (name, info) in files)
             {
-                if (name != "world.sqlite" && name != "clock.json") return $"arquivo inesperado no manifesto: {name}";
+                if (name != "world.sqlite" && name != "clock.json" && !(name.StartsWith(MapsPrefix) && IsMapName(name[MapsPrefix.Length..]))) return $"arquivo inesperado no manifesto: {name}";
                 string path = Path.Combine(dir, name);
                 if (!File.Exists(path)) return $"falta {name}";
                 if (Sha256(path) != (string?)info?["sha256"]) return $"{name} não confere com o manifesto (arquivo alterado ou corrompido)";
@@ -168,6 +197,44 @@ public partial class Registry
             foreach (var change in changes)
                 if (change.Stage != null)
                     try { File.Delete(change.Stage); } catch (IOException) { } catch (UnauthorizedAccessException) { }
+        }
+    }
+
+    /// A pasta exportada traz os mapas do próprio planeta?
+    public bool IsPlanetWorld(string dir)
+    {
+        try { return File.Exists(Path.Combine(dir, "maps", PlanetHeight)); }
+        catch (Exception) { return false; }
+    }
+
+    /// Cria um mundo novo em worldsDir com o planeta, o banco e o relógio da pasta (nunca por cima de outro). Devolve
+    /// {"folder": nome da pasta} ou {"why": o motivo}.
+    public Godot.Collections.Dictionary ImportPlanet(string dir, string worldsDir)
+    {
+        string why = CheckWorld(dir);
+        if (why != "") return new() { ["why"] = why };
+        string? partial = null;
+        try
+        {
+            var manifest = JsonNode.Parse(File.ReadAllText(Path.Combine(dir, "manifest.json")))!;
+            var files = manifest["files"]!.AsObject();
+            string stem = "importado-" + ((string)manifest["base"]!)[..8], folder = stem;
+            for (int n = 2; Directory.Exists(Path.Combine(worldsDir, folder)); n++) folder = stem + "-" + n;
+            partial = Path.Combine(worldsDir, folder + ".parcial-" + Guid.NewGuid().ToString("N"));
+            Directory.CreateDirectory(partial);
+            foreach (var (name, info) in files)
+            {
+                string target = Path.Combine(partial, name == "world.sqlite" ? "evron_world.db" : name == "clock.json" ? "evron_world.json" : name[MapsPrefix.Length..]);
+                File.Copy(Path.Combine(dir, name), target);
+                if (Sha256(target) != (string?)info?["sha256"]) throw new IOException(name + " mudou durante a importação");
+            }
+            Directory.Move(partial, Path.Combine(worldsDir, folder));
+            return new() { ["folder"] = folder };
+        }
+        catch (Exception e)
+        {
+            if (partial != null && Directory.Exists(partial)) Directory.Delete(partial, true);
+            return new() { ["why"] = "não consegui importar: " + e.Message };
         }
     }
 
