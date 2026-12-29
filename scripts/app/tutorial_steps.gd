@@ -420,15 +420,15 @@ static func _resources(m) -> Array:
 		if not panel.list_box.visible:
 			panel.tab_buttons[index].pressed.emit()
 	return [
-		step("O catálogo", "Os recursos em dois grupos: da natureza (vão para o mapa) e fabricados (feitos nas cidades). O ícone diz a categoria, na cor do recurso; amarelo avisa o que falta. A caixa busca pelo nome. Com um país selecionado, a lista e os lugares mostram só o que há nele (Mostrar o mundo todo desliga). Clique numa linha para abrir.",
+		step("O catálogo", "A tabela dos recursos: a categoria, em quantos locais cada um está, a área que ocupa e quanto há. Clique no título de uma coluna para ordenar por ela; a caixa busca pelo nome e a lista ao lado deixa só uma categoria. Num planeta gerado que ainda não tem minerais, um botão os põe no mapa. Com um país selecionado, a lista e os lugares mostram só o que há nele (Mostrar o mundo todo desliga). Clique numa linha para abrir.",
 			[these([panel])], "clique num recurso e volte com ‹.", screen, {"prep": list}),
 		step("Novo recurso", "＋ Novo recurso pede o nome, de onde ele vem (da natureza: mineral, vegetal ou animal; ou fabricado) e a unidade. Um fabricado, como espada ou pão, não vai para o mapa. Se o nome for o de um modelo pronto (Cobre, Estanho, Ferro, Sal), ele oferece os critérios para gerar no mapa.",
 			[these([panel.new_toggle]), these([panel])], "abra o formulário e feche sem criar.", Callable(), {"prep": list}),
 		step("O menu ⋯", "Na lista: gerar no mapa, de uma vez, todos os recursos que têm critérios (uma prévia; Aplicar grava e Descartar desiste). Dentro de um recurso: editar e excluir. Nos dois: as ferramentas do autor, com os testes da geração.",
 			[these([panel.menu_button]), these([panel])], "", Callable(), {"prep": list}),
-		step("Pôr no mapa", "Dentro de um recurso, três caminhos: Pintar área, Marcar ponto (um lugar pequeno, como uma mina) ou Gerar sozinho pelos mapas do planeta. Um produto fabricado mostra aqui as atividades econômicas que o produzem e as cidades que o fazem ou guardam.",
-			[these([panel.add_row]), these([panel])], "", Callable(), {"prep": go_tab.call(0)}),
-		step("Onde está", "Cada lugar com a quantidade; amarelo é sem quantidade, e aí as cidades não produzem dele (um recurso renovável não precisa de quantidade). Clique numa linha para abrir o lugar: quantidade, ver, pintar, mover, excluir e proteger. Em Detalhes avançados ficam nome, teor, datas, quem conhece e direitos.",
+		step("Pôr no mapa", "Dentro de um recurso, o ⋯ tem três caminhos: pintar uma área, marcar um ponto (um lugar pequeno, como uma mina) ou gerar pelos mapas do planeta. Um produto fabricado mostra aqui as atividades econômicas que o produzem e as cidades que o fazem ou guardam.",
+			[these([panel.menu_button]), these([panel])], "", Callable(), {"prep": go_tab.call(0)}),
+		step("Onde está", "Uma linha por lugar: o tipo de jazida, o país, o tamanho, a área e a quantidade; sem quantidade, as cidades não produzem dele (um recurso renovável não precisa). O filtro procura por país, tipo ou porte, e o alfinete mostra o lugar no mapa. Clique numa linha para abrir o lugar embaixo: quantidade, ver, pintar, mover, excluir e proteger. Em Detalhes avançados ficam nome, teor, datas, quem conhece e direitos.",
 			[page.call(0), these([panel])], "clique num lugar da lista.", Callable(), {"prep": go_tab.call(0)}),
 		step("Gerar sozinho", "1 · Onde procurar: escolha um modelo; as etiquetas dizem o que ele procura e Mudar critérios abre as condições. 2 · Como preencher: Tudo que serve segue o mapa (trechos com menos de 5.000 km² ficam de fora; no máximo 200, os maiores); Alguns lugares faz manchas separadas. 3 · Quanto há é opcional. Mostrar no mapa abre a prévia; embaixo, Aplicar grava e Descartar desiste. ‹ volta para o recurso.",
 			[page.call(1), these([panel])], "peça uma prévia e descarte.", Callable(), {"prep": go_tab.call(1)}),

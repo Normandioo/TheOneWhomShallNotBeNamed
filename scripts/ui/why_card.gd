@@ -59,6 +59,8 @@ func show_why(heading: String, why: Dictionary, facts: String, toggle_text := ""
 
 static func text_of(why: Dictionary, facts: String) -> String:
 	var lines: Array[String] = []
+	if why.has("text"):  # uma jazida do gerador de planetas
+		lines.append(why.text)
 	if why.scored:
 		lines.append("Somou %d pontos (precisa de %d). Não é chance de haver o recurso." % [why.score, why.min_score])
 		if why.score < why.min_score:

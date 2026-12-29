@@ -77,10 +77,10 @@ public partial class Registry
         PRAGMA writable_schema = RESET;
         """;
 
-    static readonly string[] TypeColumns = { "world_id", "name", "description", "category", "unit", "rgb", "created_at", "rule", "per_person", "renewable" };
+    static readonly string[] TypeColumns = { "world_id", "name", "description", "category", "unit", "rgb", "created_at", "rule", "per_person", "renewable", "mineral" };
     static readonly string[] OccurrenceColumns =
         { "world_id", "type_id", "name", "kind", "lat", "lon", "origin", "state", "note", "created_at", "fixed", "generation_id", "gen_lat", "gen_lon", "gen_km", "reserve",
-          "grade", "depth_m", "access", "renewal", "reserve_policy", "valid_from", "valid_to" };
+          "grade", "depth_m", "access", "renewal", "reserve_policy", "valid_from", "valid_to", "deposit", "size" };
 
     /// O prefixo da camada pintável de um recurso: "recurso:<id do tipo>".
     public const string ResourceLevelPrefix = "recurso:";
@@ -128,7 +128,8 @@ public partial class Registry
     public Array<Dictionary> ResourceTypes(string text) =>
         new(_db.Rows("""
                 select t.id, t.name, t.description, t.category, t.unit, t.rgb,
-                       (select count(*) from resource_occurrence o where o.type_id = t.id), coalesce(t.per_person, 1), t.renewable
+                       (select count(*) from resource_occurrence o where o.type_id = t.id), coalesce(t.per_person, 1), t.renewable, t.mineral,
+                       (select sum(o.reserve) from resource_occurrence o where o.type_id = t.id)
                 from resource_type t order by t.name collate nocase, t.id
                 """)
             .Where(r => Matches(Str(r[1]), text))
@@ -137,6 +138,7 @@ public partial class Registry
                 ["id"] = Convert.ToInt64(r[0]), ["name"] = Str(r[1]), ["description"] = Str(r[2]), ["category"] = Str(r[3]),
                 ["unit"] = Str(r[4]), ["rgb"] = Convert.ToInt64(r[5]), ["count"] = Convert.ToInt64(r[6]),
                 ["per_person"] = Convert.ToDouble(r[7]), ["renewable"] = IsRenewable(Str(r[3]), r[8]),
+                ["group"] = MineralGroup(Str(r[9])), ["reserve"] = r[10] == null ? double.NaN : Convert.ToDouble(r[10]),
             }));
 
     // ---- ocorrências ----
@@ -189,10 +191,10 @@ public partial class Registry
     public ResourceEdit DeleteOccurrence(long id) => Remove("resource_occurrence", OccurrenceColumns, id);
 
     /// As ocorrências de um tipo (0 = todas), na ordem de criação: {id, type_id, type, rgb, name, kind ("ponto" | "area"),
-    /// lat, lon (0 numa área), origin, state, note, fixed, reserve (NaN = sem quantidade)}.
+    /// lat, lon (0 numa área), origin, state, note, fixed, reserve (NaN = sem quantidade), deposit e size (o tipo e o porte de uma jazida do gerador; "")}.
     public Array<Dictionary> Occurrences(long typeId) =>
         new(_db.Rows("""
-                select o.id, o.type_id, t.name, t.rgb, o.name, o.kind, o.lat, o.lon, o.origin, o.state, o.note, o.fixed, o.reserve
+                select o.id, o.type_id, t.name, t.rgb, o.name, o.kind, o.lat, o.lon, o.origin, o.state, o.note, o.fixed, o.reserve, o.deposit, o.size
                 from resource_occurrence o join resource_type t on t.id = o.type_id
                 where @0 = 0 or o.type_id = @0 order by o.id
                 """, typeId)
@@ -201,7 +203,8 @@ public partial class Registry
                 ["id"] = Convert.ToInt64(r[0]), ["type_id"] = Convert.ToInt64(r[1]), ["type"] = Str(r[2]), ["rgb"] = Convert.ToInt64(r[3]),
                 ["name"] = Str(r[4]), ["kind"] = Str(r[5]), ["lat"] = r[6] == null ? 0.0 : Convert.ToDouble(r[6]),
                 ["lon"] = r[7] == null ? 0.0 : Convert.ToDouble(r[7]), ["origin"] = Str(r[8]), ["state"] = Str(r[9]), ["note"] = Str(r[10]), ["fixed"] = Convert.ToInt64(r[11]) == 1,
-                ["reserve"] = r[12] == null ? double.NaN : Convert.ToDouble(r[12]),
+                ["reserve"] = r[12] == null ? double.NaN : Convert.ToDouble(r[12]), ["deposit"] = Str(r[13]), ["size"] = Str(r[14]),
+                ["area_km2"] = r[13] == null ? 0.0 : PlanetGenerator.DepositArea(Str(r[13]), Str(r[14]), Convert.ToDouble(r[6]), Convert.ToDouble(r[7])),
             }));
 
     /// O tipo de uma ocorrência; 0 se ela não existe.
@@ -211,7 +214,7 @@ public partial class Registry
     /// O nome para mostrar: o próprio ou "Sal, área 3", com o mesmo número da lista do painel (a ordem de criação entre as
     /// ocorrências do mesmo tipo e forma); "" se a ocorrência não existe.
     public string OccurrenceLabel(long id) => _db.Scalar("""
-        select coalesce(o.name, t.name || case o.kind when 'area' then ', área ' else ', ponto ' end ||
+        select coalesce(o.name, t.name || ', ' || lower(o.deposit), t.name || case o.kind when 'area' then ', área ' else ', ponto ' end ||
             (select count(*) from resource_occurrence x where x.type_id = o.type_id and x.kind = o.kind and x.id <= o.id))
         from resource_occurrence o join resource_type t on t.id = o.type_id where o.id = @0
         """, id)?.ToString() ?? "";

@@ -43,6 +43,6 @@ func run() -> void:
 	# Todo arquivo citado nas camadas existe.
 	for l in MapLayers.LAYERS:
 		var file: String = l.get("file", "")
-		if file != "" and not FileAccess.file_exists(EvronMaps.DIR + file):
+		if file != "" and not l.get("only_worlds", false) and not FileAccess.file_exists(EvronMaps.DIR + file):
 			return fail("camada sem arquivo: " + file)
 	ok("%d camadas, todas com arquivo" % MapLayers.LAYERS.size())

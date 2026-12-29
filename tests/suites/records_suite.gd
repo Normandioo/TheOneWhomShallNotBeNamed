@@ -132,7 +132,7 @@ func run() -> void:
 	if main.territory.AreaKm2(aren) > 0.0:
 		return fail("o Ctrl+Z não pode devolver território a um cadastro apagado")
 	var check := out_dir.path_join("integridade_%d.world" % Time.get_ticks_usec())
-	if reg.ExportWorld(check, "") != "" or _count(check, "select count(*) from pragma_foreign_key_check") != 0:
+	if reg.ExportWorld(check, "", "") != "" or _count(check, "select count(*) from pragma_foreign_key_check") != 0:
 		return fail("o banco precisa continuar íntegro")
 	var after: int = reg.Create("pais", "Novo")
 	if after == 0 or main.territory.AreaKm2(after) > 0.0:

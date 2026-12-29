@@ -7,10 +7,13 @@ const UiIcons = preload("res://scripts/ui/ui_icons.gd")
 const ResourcePanel = preload("res://scripts/ui/resource_panel.gd")
 
 signal shown_changed(id: int, shown: bool)
+signal all_changed(shown: bool)
 
 const WIDTH := 240
+const MAX_HEIGHT := 320.0
 
 var rows: VBoxContainer
+var _scroll := ScrollContainer.new()
 var checks := {}  # tipo -> CheckBox
 var _key := ""
 
@@ -29,17 +32,18 @@ func _init() -> void:
 	box.add_child(title)
 	rows = VBoxContainer.new()
 	rows.add_theme_constant_override("separation", 0)
-	box.add_child(rows)
+	rows.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	_scroll.add_child(rows)
+	box.add_child(_scroll)
+	rows.minimum_size_changed.connect(func() -> void: _scroll.custom_minimum_size.y = minf(rows.get_combined_minimum_size().y, MAX_HEIGHT))
 	var actions := HBoxContainer.new()
 	box.add_child(actions)
 	for pair in [["Todos", true], ["Nenhum", false]]:
 		var b := Button.new()
 		b.text = pair[0]
 		b.add_theme_font_size_override("font_size", 14)
-		b.pressed.connect(func() -> void:
-			for id in checks.keys():
-				if checks.has(id) and checks[id].button_pressed != pair[1]:
-					checks[id].button_pressed = pair[1])
+		b.pressed.connect(func() -> void: all_changed.emit(pair[1]))
 		actions.add_child(b)
 	var note := Label.new()
 	note.text = "Clique num lugar do mapa para abrir o recurso. Os fabricados ficam nas cidades."

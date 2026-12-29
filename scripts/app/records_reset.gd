@@ -114,5 +114,5 @@ func _backup() -> Dictionary:
 		return {"path": "", "why": "não consegui criar a pasta " + base}
 	var stamp := Time.get_datetime_string_from_system().replace(":", "").replace("-", "").replace("T", "-")
 	var path := base.path_join("antes-de-apagar-%s-%d.world" % [stamp, Time.get_ticks_usec() % 1000000])
-	var why: String = _main.domains.registry.ExportWorld(path, _main.world_files._clock_path())
+	var why: String = _main.domains.registry.ExportWorld(path, _main.world_files._clock_path(), "")
 	return {"path": path, "why": why}

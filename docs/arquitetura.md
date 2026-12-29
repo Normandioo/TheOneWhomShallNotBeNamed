@@ -131,6 +131,30 @@ docs/calibracao/   calibração dos mapas do Gleba (JSON, PDF e os scripts que a
   em distâncias curtas. O núcleo C# faz as contas em `double` como o GDScript (que só tem `float` de 64 bits): com
   isso o porte deu o MESMO terreno, bit a bit, em 10 pinceladas de todos os modos.
 
+## Mais de um mundo
+
+- O Evron usa `data/evron/` e `user://evron_world.*`. Cada outro mundo é uma pasta `user://mundos/<pasta>/` com a altitude, o `mundo.json`
+  (nome, origem e `id`), o banco, o relógio e as cópias. `Main._open_world` escolhe tudo junto, antes de ler qualquer mapa: o banco guarda
+  o relevo editado como blocos **por cima da altitude de base**, e sobre outra base eles não fariam sentido.
+- `id` é o SHA-256 da altitude. `EvronMaps.open_world` o confere ao abrir; se não bate, abre o Evron e avisa.
+- O manifesto do `.world` leva esse `id` em `base`, e `CheckWorld` recusa importar sobre outro planeta. O Evron continua exportando no
+  formato 1; os outros mundos, no 2, que os programas antigos recusam.
+- `EvronMaps.has_layer` tira do menu as camadas que o mundo não tem; `Main.set_layer` cai na Altitude.
+- `tools/importar_planeta.py` cria um mundo a partir de um PNG de altitude em 16 bits (World Orogen). Menu Mundo → Abrir outro mundo.
+- `scripts/world/PlanetGenerator.cs` (fase 1) devolve a altitude a partir de uma semente: placas, crosta, bordas e detalhe (fase 1); `PlanetErosion.cs` esculpe os vales, faz os lagos e a captação (fase 2), e saem
+  também `Landmask.png`, `Waterflow.png` e `Waterbodies.png`, no mesmo código de cores do Evron.
+  `tools/gerar_planeta.gd` grava cada semente como um mundo. Mudou o resultado do algoritmo, sobe `Version`.
+- `PlanetClimate.cs` (fase 3) calcula temperatura, chuva, Köppen, correntes e vento da altitude e dos lagos, com três controles (temperatura, umidade, inclinação do eixo). Vento, chuva e gelo no mar têm um mapa por mês e seguem a data do mundo. Desde a versão 3 a chuva do relevo decide quanta água cada rio leva.
+  Ajustado com o relevo do Evron contra o Gleba: mesmo grupo de Köppen em 73% da terra, correlação da chuva 0,71 (0,59 em janeiro, 0,69 em julho), erro médio de temperatura de 2,6 a 2,8 °C. Vento e correntes aparecem em linhas animadas (`scripts/view/FlowLines.cs`, `shaders/flow_lines.gdshader`). `gerar_planeta.gd --clima <pasta>` refaz só o clima de um mundo.
+- Satélite dos planetas: `PlanetSatellite.cs` (as contas de `build_natural.py` e `build_rivers.py`, que continuam sendo os do Evron; mudou uma regra lá, mude aqui). `planet_writer.start_satellite` roda numa thread sem esperar; o `main` confere a cada 2 s, refaz o menu de camadas e avisa. `satelite.pendente` na pasta faz recomeçar se o programa fechar no meio.
+- Relevo 3D (Sobreposições): o vertex shader do globo sobe a terra (`relief_3d`), e `PlaceLayer.lift`, as linhas de vento e `GlobeView.pick` acompanham. Os blocos de alta resolução somem enquanto ligado.
+- `PlanetGeology.cs` (fase 4) deriva biomas, rochas, províncias, vulcanismo, solos e vegetação das placas, da altitude e do clima, nas cores dos mapas do Gleba. Não mexe na altitude.
+- Desde a versão 5 do gerador há cordilheiras de sub-placa (`Stream` 8), arquipélagos (`Stream` 9) e bacias escavadas depois da erosão para os lagos (`Stream` 10). Mundos de versões anteriores não têm essas serras no relevo, e a geologia refeita neles as ignora. shortcut: as ilhas de ponto quente não ganham rocha vulcânica; marcar quando os recursos precisarem.
+- `PlanetMinerals.cs` calcula as jazidas de um mundo pronto (69 minerais em 25 tipos) e as rochas com minério espalhadas pela terra (regras em `docs/recursos/jazidas.md`). `RegistryMinerals.cs` as grava como pontos de recurso (origem `importada`), uma vez só: num planeta novo, na primeira abertura (`minerais.pendente`); num já criado, pelo botão da janela Recursos, que Ctrl+Z desfaz. shortcut: o modo Recursos desenha até 400 lugares, os maiores primeiro.
+- `planet_writer.gd` grava o mundo, para o comando `gerar_planeta.gd` e para a janela Mundo → Abrir outro mundo → Criar planeta (`planet_dialog.gd`, numa thread, com prévia e cancelar).
+- A exportação `.world` de um planeta leva os mapas em `maps/` (formato 3); importar cria um mundo novo, sem trocar o aberto.
+- Ainda não: exportar esses mundos pelo menu (a pasta `.world` não leva os mapas) e raio diferente de 6.371 km.
+
 ## GDScript e C#
 
 - O C# não expõe enums nem constantes ao GDScript; métodos e propriedades sim, com o nome do C# (`terrain.GetH(i)`,

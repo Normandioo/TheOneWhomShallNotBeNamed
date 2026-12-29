@@ -160,10 +160,10 @@ public partial class Registry
         GenerationOf(occurrenceId) is var (rule, _, _) ? Evron.ResourceRule.Parse(rule).Maps() : System.Array.Empty<string>();
 
     /// Por que uma sugestão aplicada foi escolhida: a regra da geração dela, avaliada no centro original com os mapas e o relevo de
-    /// hoje. Vazio se não veio da geração. Traz também lat e lon desse centro.
+    /// hoje. Uma jazida do gerador de planetas diz o ambiente dela. Vazio se não veio da geração. Traz também lat e lon desse centro.
     public Godot.Collections.Dictionary ExplainOccurrence(long occurrenceId, Terrain terrain, Godot.Collections.Dictionary maps)
     {
-        if (GenerationOf(occurrenceId) is not var (json, lat, lon)) return new Godot.Collections.Dictionary();
+        if (GenerationOf(occurrenceId) is not var (json, lat, lon)) return ExplainDeposit(occurrenceId);
         var rule = Evron.ResourceRule.Parse(json);
         var bytes = rule.Maps().ToDictionary(file => file, file => maps[file].As<Image>().GetData());
         ResourceGenerator.Scores(rule, terrain, bytes, out var factors);
@@ -192,6 +192,9 @@ public partial class Registry
             sites.Add(new Godot.Collections.Dictionary { ["lat"] = lat, ["lon"] = lon });
         return sites;
     }
+
+    /// O nome da rocha de uma cor de Bedrock.png ("" = não é rocha: mar, ou mundo sem o mapa).
+    public string RockName(long color) => ResourceGenerator.RockTable.FirstOrDefault(r => r.Color == color).Name ?? "";
 
     /// O que os mapas dizem de um lugar, em palavras (rocha, clima, altitude, província e vulcanismo perto). maps: os quatro mapas em RGB8.
     public string PlaceFacts(Terrain terrain, Godot.Collections.Dictionary maps, double lat, double lon)

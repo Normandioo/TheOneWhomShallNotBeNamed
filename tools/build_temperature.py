@@ -24,8 +24,10 @@ FILES = {"jan": "Temperatura Janeiro.png", "jul": "Temperatura Julho.png"}
 def to_celsius(rgb):
     x = np.linspace(0, 1, 256)
     lut = np.stack([np.interp(x, np.linspace(0, 1, 9), bn.MAGMA[:, c]) for c in range(3)], 1) * 255
-    u, inv = np.unique(rgb.reshape(-1, 3), axis=0, return_inverse=True)
-    d2 = ((u[:, None, :].astype(np.float32) - lut[None]) ** 2).sum(-1)
+    wide = rgb.astype(np.uint32)  # chave inteira: np.unique por linha leva ~10 s por mapa
+    keys, inv = np.unique(wide[..., 0] << 16 | wide[..., 1] << 8 | wide[..., 2], return_inverse=True)
+    u = np.stack([keys >> 16, (keys >> 8) & 255, keys & 255], -1).astype(np.float32)
+    d2 = ((u[:, None, :] - lut[None]) ** 2).sum(-1)
     t = d2.argmin(1) / 255.0
     celsius = np.where(np.sqrt(d2.min(1)) > OFF_RAMP, np.nan, -20.0 + 60.0 * t).astype(np.float32)
     return celsius[inv.ravel()].reshape(rgb.shape[:2])

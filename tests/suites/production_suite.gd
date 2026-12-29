@@ -389,10 +389,10 @@ func _run_scene() -> void:
 		return fail("Economia e Recursos ficam abertos juntos, lado a lado")
 	var res_panel = main.resources.panel
 	res_panel.type_chosen.emit(sword)
-	if not res_panel._made or res_panel.add_row.visible or res_panel.tab_buttons[1].visible or not res_panel.made_note.text.contains("Nenhuma atividade econômica"):
+	if not res_panel._made or res_panel.tab_buttons[1].visible or not res_panel.made_note.text.contains("Nenhuma atividade econômica"):
 		return fail("Manufatura sem lugar no mapa mostra a produção: %s" % res_panel.made_note.text)
 	res_panel.type_chosen.emit(sal)
-	if res_panel._made or not res_panel.add_row.visible or not res_panel.tab_buttons[1].visible or res_panel.type_per_person.text != "10":
+	if res_panel._made or not res_panel.tab_buttons[1].visible or res_panel.type_per_person.text != "10":
 		return fail("um recurso natural continua no mapa, com a produção por pessoa: %s" % res_panel.type_per_person.text)
 	res_panel.type_per_person.text = "2,5"
 	res_panel.type_renewable.button_pressed = true
@@ -400,8 +400,8 @@ func _run_scene() -> void:
 	var saved: Dictionary = reg.ResourceTypes("Sal")[0]
 	if saved.per_person != 2.5 or not saved.renewable:
 		return fail("salvar o recurso grava a produção e se é renovável: %s" % [saved])
-	if not res_panel.occurrence_rows()[0].text.contains("renovável"):
-		return fail("um renovável não pede quantidade: %s" % res_panel.occurrence_rows()[0].text)
+	if res_panel._place_rows[0].amount != "renovável":
+		return fail("um renovável não pede quantidade: %s" % res_panel._place_rows[0].amount)
 	main.commands.undo()
 	if reg.ResourceTypes("Sal")[0].per_person != 10.0 or reg.ResourceTypes("Sal")[0].renewable:
 		return fail("um Ctrl+Z desfaz a edição do recurso")

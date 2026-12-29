@@ -36,6 +36,10 @@ func _test_crowded_labels() -> String:
 
 
 func run() -> void:
+	var minerals := _test_minerals()
+	if minerals != "":
+		return fail(minerals)
+	ok("os minerais do gerador entram uma vez, desfazem e respeitam o que é do autor")
 	var crowded: String = await _test_crowded_labels()
 	if crowded != "":
 		return fail(crowded)
@@ -165,7 +169,7 @@ func run() -> void:
 	r.Close()
 	var dir := out_dir.path_join("recursos-%d.world" % Time.get_ticks_usec())
 	r.Open(path)
-	if r.ExportWorld(dir, "") != "":
+	if r.ExportWorld(dir, "", "") != "":
 		return fail("exportar o mundo")
 	for source in [path, dir.path_join("world.sqlite")]:
 		r.Close()
@@ -178,6 +182,63 @@ func run() -> void:
 	ok("aceite: criar, pintar, reabrir e exportar o mundo")
 	if main != null:
 		await _run_scene()
+
+
+## Os minerais de um planeta gerado: entram uma vez só, desfazem inteiros e respeitam o que é do autor.
+func _test_minerals() -> String:
+	var path := out_dir.path_join("minerais_%d.db" % Time.get_ticks_usec())
+	var r = load("res://scripts/world/Registry.cs").new()
+	r.Open(path)
+	var own: int = r.CreateResourceType("ferro").Id  # o autor já tinha um ferro, em kg
+	r.SetResourceType(own, "ferro", "", "", "kg", 0x123456)
+	var mine: int = r.AddPoint(own, 1.0, 2.0).Id
+	var deposits := JSON.stringify([
+		{"tipo": "porfiro", "nome": "Pórfiro", "lat": 10.0, "lon": 20.0, "porte": "gigante", "tamanho": 200.0, "minerais": ["cobre", "ouro"]},
+		{"tipo": "rocha", "nome": "Basalto", "lat": -5.0, "lon": 30.0, "porte": "pequena", "tamanho": 0.5, "minerais": ["ferro", "cobre"]}])
+	r.BeginRecord()
+	if r.ImportMinerals(deposits) != "":
+		return "os minerais deveriam entrar"
+	var areas := {}
+	for o in r.Occurrences(0):
+		if (o.area_km2 > 0.0) != (o.deposit != ""):
+			return "toda jazida tem área, e um ponto do autor não: %s" % [o]
+		if areas.get_or_add(o.deposit, o.area_km2) != o.area_km2:
+			return "os minerais do mesmo lugar têm a mesma área"
+	if areas["Pórfiro"] < 5000.0 or areas["Pórfiro"] > 10000.0 or not is_equal_approx(r.DepositAreas()[own], areas["Basalto"]):
+		return "a área vem do tipo e do porte, e soma por recurso: %s, %s" % [areas, r.DepositAreas()]
+	var edit = r.EndRecord()
+	var state := func() -> String: return var_to_str([r.ResourceTypes(""), r.Occurrences(0)])  # em texto: NAN não é igual a NAN
+	var before := [r.ResourceTypes(""), r.Occurrences(0)]
+	var whole: String = state.call()
+	if before[0].size() != 3 or before[1].size() != 5:
+		return "3 recursos e 5 lugares: %d e %d" % [before[0].size(), before[1].size()]
+	var iron: Dictionary = r.ResourceTypes("ferro")[0]
+	if int(iron.id) != own or iron.rgb != 0x123456 or iron.unit != "kg" or iron.group != "Metais do ferro e ligas" or r.Occurrences(own)[1].reserve != 8e7 * 0.5 * 1000.0:
+		return "o ferro do autor é aproveitado, com a quantidade na unidade dele: %s, %s" % [iron, r.Occurrences(own)[1].reserve]
+	var copper: Dictionary = r.ResourceTypes("Cobre")[0]
+	var found: Array = Array(r.Occurrences(int(copper.id)))
+	if found[0].deposit != "Pórfiro" or found[0].size != "gigante" or found[1].size != "rocha comum" or found[0].origin != "importada" or copper.reserve != found[0].reserve + found[1].reserve:
+		return "o tipo, o porte e a soma das quantidades: %s" % [found]
+	var why: Dictionary = r.ExplainOccurrence(int(found[0].id), null, {})
+	if not why.get("text", "").contains("continente") or not why.text.contains("ouro"):
+		return "por que aqui: %s" % [why]
+	edit.Undo()
+	if r.HasMinerals() or r.Occurrences(0).size() != 1 or int(r.Occurrences(0)[0].id) != mine or r.ResourceTypes("").size() != 1:
+		return "desfazer tira só o que entrou"
+	edit.Redo()
+	if state.call() != whole:
+		return "refazer devolve tudo igual"
+	var gone = r.DeleteOccurrence(int(found[0].id))
+	gone.Undo()
+	if state.call() != whole:
+		return "desfazer a exclusão devolve o tipo e o porte"
+	gone.Redo()
+	r.Close()
+	r.Open(path)
+	if r.ImportMinerals(deposits) == "" or r.Occurrences(0).size() != 4:
+		return "os minerais só entram uma vez: o que o autor apagou não volta"
+	r.Close()
+	return ""
 
 
 ## Com a cena: o botão abre o painel; a área é pintada pelo mesmo caminho dos países; o mapa mostra o recurso escolhido.
@@ -211,12 +272,10 @@ func _run_scene() -> void:
 	editor.territory_end()
 	await frames(3)
 	var painted: float = editor.territory.AreaKm2(area)
-	if painted <= 0.0 or layer.label_count != 1 or not panel.occurrence_rows()[0].text.contains("km²"):
+	if painted <= 0.0 or layer.label_count != 1 or not panel._place_rows[0].area_text.contains("km²"):
 		return fail("a pintura deveria aparecer no painel e no nome sobre o globo")
-	# O lugar escolhido abre na própria linha; clicar nela de novo fecha.
-	var first_row: Button = panel.occurrence_rows()[0]
-	if not panel.occurrence_box.is_visible_in_tree() or not first_row.text.begins_with("▾") or panel._detail.get_index() != first_row.get_index() + 1:
-		return fail("a área escolhida deveria estar aberta logo abaixo da linha dela")
+	if not panel.occurrence_box.is_visible_in_tree() or panel.occurrences.ids() != [area] or panel.occurrences._selected != area:
+		return fail("a área escolhida deveria estar marcada na tabela e aberta embaixo dela")
 	if panel.occurrence_box.find_children("*", "Button", true, false).any(func(b): return b.text == "Salvar detalhes" and b.is_visible_in_tree()):
 		return fail("os detalhes começam guardados em Mais opções")
 	main.undo()
@@ -245,12 +304,14 @@ func _run_scene() -> void:
 		return fail("recursos diferentes se sobrepõem sem apagar um ao outro")
 	panel.back_requested.emit()
 	await frames(2)
-	var categories := func() -> Array: return panel.type_rows().map(func(row): return row.get_meta("category"))
-	if categories.call() != ["Minerais", "Vegetação"]:
-		return fail("a lista segue a ordem das categorias: %s" % [categories.call()])
-	var heads: Array = panel.types.get_children().filter(func(c): return c.has_meta("header"))
-	if heads.size() != 1 or not panel.type_rows()[0].accessibility_name.contains("2 lugares"):
-		return fail("os dois da natureza ficam num grupo só e dizem quantos lugares têm: %s" % panel.type_rows()[0].accessibility_name)
+	if panel.types.ids() != [ferro, solo] or panel.types._rows[0].category != "Minerais" or panel.types._rows[0].count != 2:
+		return fail("a tabela vem por categoria e diz quantos lugares cada um tem: %s" % [panel.types._rows])
+	panel.filter_category.select(2)
+	panel.filter_category.item_selected.emit(2)
+	if panel.types.ids() != [solo] or not panel.totals.text.contains("1 de 2"):
+		return fail("o filtro de categoria: %s, %s" % [panel.types.ids(), panel.totals.text])
+	panel.filter_category.select(0)
+	panel.filter_category.item_selected.emit(0)
 	# O recurso novo pelo formulário: fabricado, em unidades; e o modelo pronto aparece quando o nome bate.
 	panel.new_toggle.button_pressed = true
 	panel.new_name.text = "cobre"
@@ -269,12 +330,6 @@ func _run_scene() -> void:
 	panel.back_requested.emit()
 	await save("recursos_categorias")
 	panel.type_chosen.emit(ferro)
-	panel.occurrence_chosen.emit(area)
-	for row in panel.occurrence_rows():
-		if row.text.begins_with("▾"):
-			row.pressed.emit()
-	if res.occurrence_id != 0 or panel.occurrence_box.visible:
-		return fail("clicar de novo na linha aberta a fecha")
 	panel.occurrence_chosen.emit(area)
 	panel.details.grade.text = "35"
 	panel.details.access.select(2)
@@ -351,19 +406,19 @@ func _run_scene() -> void:
 	main.tool_panel.resources_toggle.button_pressed = false
 	main.tool_panel.resources_toggle.button_pressed = true
 	await frames(3)
-	var here: Array = panel.type_rows().map(func(row): return int(row.get_meta("id")))
-	if here != [ferro] or not panel.country_toggle.visible or not panel.type_rows()[0].accessibility_name.contains("1 lugar"):
+	var here: Array = panel.types.ids()
+	if here != [ferro] or not panel.country_toggle.visible or panel.types._rows[0].count != 1:
 		return fail("com o país selecionado, só o recurso e o lugar de dentro: %s" % [here])
 	panel.type_chosen.emit(ferro)
-	if panel.occurrence_rows().size() != 1:
-		return fail("dentro do recurso, só os lugares do país")
+	if panel.occurrences.ids().size() != 1 or panel._place_rows[0].country != "País do ponto":
+		return fail("dentro do recurso, só os lugares do país, com o nome dele")
 	panel.back_requested.emit()
 	panel.country_toggle.button_pressed = true
-	if panel.type_rows().size() != 2:
+	if panel.types.ids().size() != 2:
 		return fail("Mostrar o mundo todo traz os outros")
 	main.domains.deselect()
 	await frames(3)
-	if panel.type_rows().size() != 2 or panel.country_toggle.visible:
+	if panel.types.ids().size() != 2 or panel.country_toggle.visible:
 		return fail("sem país selecionado, o mundo todo")
 	pintura.Undo()
 	main.tool_panel.resources_toggle.button_pressed = false

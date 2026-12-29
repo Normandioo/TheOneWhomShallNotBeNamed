@@ -284,9 +284,9 @@ func add_distribution(place_id: int, dimension: String, exclusive: bool, complet
 	elif categories.size() != _unique(categories):
 		why = "Cada categoria entra uma vez só."
 	elif exclusive and complete and absf(sum - 100.0) > 0.01:
-		why = "Com uma categoria por pessoa e lista completa, precisa somar 100% (somam %s%%)." % str(snappedf(sum, 0.01)).replace(".", ",")
+		why = "Com uma categoria por pessoa e lista completa, precisa somar 100%% (somam %s%%)." % str(snappedf(sum, 0.01)).replace(".", ",")
 	elif exclusive and sum > 100.01:
-		why = "Categorias exclusivas não passam de 100% (somam %s%%)." % str(snappedf(sum, 0.01)).replace(".", ",")
+		why = "Categorias exclusivas não passam de 100%% (somam %s%%)." % str(snappedf(sum, 0.01)).replace(".", ",")
 	if why == "":
 		var denominator := 0
 		for e in registry.EstimatesOf(_current, shown_t):

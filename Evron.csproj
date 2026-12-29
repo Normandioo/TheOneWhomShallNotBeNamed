@@ -5,6 +5,8 @@
     <RootNamespace>Evron</RootNamespace>
     <Nullable>enable</Nullable>
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <!-- O Godot roda o projeto com a DLL "Debug"; sem isto o gerador de planetas fica várias vezes mais lento. -->
+    <Optimize>true</Optimize>
   </PropertyGroup>
   <ItemGroup>
     <PackageReference Include="Microsoft.Data.Sqlite" Version="8.0.11" />

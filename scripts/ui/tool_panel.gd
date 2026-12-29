@@ -19,6 +19,7 @@ signal undo_requested
 signal redo_requested
 signal export_requested
 signal import_requested
+signal world_requested  # escolher outro mundo (Evron ou um planeta importado)
 signal search_requested        # a caixa de busca: abre o Índice na aba Busca
 signal config_requested(which: String)  # "tipos", "regras" ou "calendarios"
 signal help_requested
@@ -155,8 +156,8 @@ func _build_menu_items() -> void:
 	world.icon_alignment = HORIZONTAL_ALIGNMENT_RIGHT
 	world.tooltip_text = "Opções, tipos, regras, calendários, exportar e importar o mundo"
 	var popup := world.get_popup()
-	for item in [["Opções…", "opcoes"], ["Tipos, campos e vínculos…", "tipos"], ["Regras…", "regras"], ["Calendários…", "calendarios"], ["Exportar mundo…", "exportar"], ["Importar mundo…", "importar"]]:
-		if item[1] == "exportar":
+	for item in [["Opções…", "opcoes"], ["Tipos, campos e vínculos…", "tipos"], ["Regras…", "regras"], ["Calendários…", "calendarios"], ["Abrir outro mundo…", "mundos"], ["Exportar mundo…", "exportar"], ["Importar mundo…", "importar"]]:
+		if item[1] == "mundos":
 			popup.add_separator()
 		popup.add_item(item[0])
 		popup.set_item_metadata(popup.item_count - 1, item[1])
@@ -166,6 +167,8 @@ func _build_menu_items() -> void:
 			export_requested.emit()
 		elif key == "importar":
 			import_requested.emit()
+		elif key == "mundos":
+			world_requested.emit()
 		else:
 			config_requested.emit(key))
 	row.add_child(world)
@@ -174,6 +177,15 @@ func _build_menu_items() -> void:
 	help.tooltip_text = "Ajuda e tutoriais de cada menu (F1: atalhos)"
 	help.pressed.connect(func() -> void: help_requested.emit())
 	row.add_child(help)
+
+
+## O nome do mundo aberto na barra de estado, quando não é o Evron.
+func show_world(world_name: String) -> void:
+	var label := Label.new()
+	label.text = "Mundo: " + world_name
+	label.add_theme_font_size_override("font_size", 14)
+	status_items.add_child(label)
+	status_items.move_child(label, 0)
 
 
 func _build_status() -> void:

@@ -122,7 +122,7 @@ func run() -> void:
 	_coast()
 
 
-## A costa do mapa político (Terrain.CoastImage): distância com sinal em km, presa a meio pixel do dado, lagos marcados. Grade de 2048 × 1024
+## A costa do mapa político (Terrain.CoastImage): distância com sinal em km até o traçado da costa, lagos marcados. Grade de 2048 × 1024
 ## (19,5 km por pixel no equador), mar de x = 900 a 1147, uma ilha de 1 pixel no mar e um lago de 6 × 6 pixels na terra.
 func _coast() -> void:
 	var w := 2048
@@ -146,9 +146,12 @@ func _coast() -> void:
 	var r := func(x: int, y: int) -> float: return c.get_pixel(x, y).r
 	if c.get_format() != Image.FORMAT_RGH or c.get_size() != Vector2i(w, h):
 		return fail("a costa é RGH no tamanho do terreno")
-	if r.call(899, 512) <= 0.0 or r.call(900, 512) >= 0.0 or absf(r.call(896, 300) / (4.0 * px * cos(deg_to_rad(90.0 - 300.5 * 180.0 / h))) - 1.0) > 0.08 \
-			or absf(r.call(903, 300) / (-4.0 * px * cos(deg_to_rad(90.0 - 300.5 * 180.0 / h))) - 1.0) > 0.08 or r.call(100, 512) != 80.0:   # Terrain.CoastMaxKm (o C# não expõe constantes)
-		return fail("distância à costa: %.1f / %.1f na costa, %.1f e %.1f a 4 px, %.1f longe" % [r.call(899, 512), r.call(900, 512), r.call(896, 300), r.call(903, 300), r.call(100, 512)])
+	# A costa é um traçado entre os dois pixels (a altitude diz onde): a 4 pixels de centro a centro, ela fica a 3 até 4.
+	var step: float = px * cos(deg_to_rad(90.0 - 300.5 * 180.0 / h))
+	var land_px: float = r.call(896, 300) / step
+	var sea_px: float = -r.call(903, 300) / step
+	if r.call(899, 512) <= 0.0 or r.call(900, 512) >= 0.0 or land_px < 2.9 or land_px > 4.1 or sea_px < 2.9 or sea_px > 4.1 or r.call(100, 512) != 80.0:   # Terrain.CoastMaxKm (o C# não expõe constantes)
+		return fail("distância à costa: %.1f / %.1f na costa, %.2f e %.2f pixels a 4, %.1f longe" % [r.call(899, 512), r.call(900, 512), land_px, sea_px, r.call(100, 512)])
 	if r.call(1000, 512) <= 0.0 or r.call(1001, 512) >= 0.0:
 		return fail("a ilha de 1 pixel continua terra depois da suavização (%.1f)" % r.call(1000, 512))
 	if c.get_pixel(402, 502).g < 0.5 or r.call(402, 502) >= 0.0 or c.get_pixel(300, 502).g > 0.5:

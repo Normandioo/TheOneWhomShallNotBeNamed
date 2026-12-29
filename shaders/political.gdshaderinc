@@ -33,12 +33,30 @@ float wall_cross(vec2 a, vec2 b) {
 	return a.x * b.y - a.y * b.x;
 }
 
+// A costa em uv: x = distância com sinal (km), y = lago, z = km por pixel de tela. A mistura dos 4 pontos é feita aqui: a da placa de vídeo anda em
+// 256 passos por ponto, e no zoom máximo (milhares de pixels de tela por ponto) a costa virava degraus e a linha, tracinhos.
+vec3 coast_sample(vec2 uv) {
+	ivec2 size = textureSize(coast_map, 0);
+	vec2 p = vec2(uv.x * float(size.x), clamp(uv.y, 0.0, 1.0) * float(size.y)) - 0.5;
+	ivec2 i = ivec2(floor(p));
+	vec2 f = p - floor(p);
+	int x0 = (i.x + size.x) % size.x, x1 = (i.x + 1) % size.x, y0 = clamp(i.y, 0, size.y - 1), y1 = clamp(i.y + 1, 0, size.y - 1);
+	vec2 a = texelFetch(coast_map, ivec2(x0, y0), 0).rg, b = texelFetch(coast_map, ivec2(x1, y0), 0).rg;
+	vec2 c = texelFetch(coast_map, ivec2(x0, y1), 0).rg, d = texelFetch(coast_map, ivec2(x1, y1), 0).rg;
+	vec2 v = mix(mix(a, b, f.x), mix(c, d, f.x), f.y);
+	// Quanto a distância muda de um pixel de tela para o outro: pela inclinação do campo, não pela diferença entre valores (fwidth).
+	vec2 g = vec2(mix(b.r - a.r, d.r - c.r, f.y), mix(c.r - a.r, d.r - b.r, f.x));
+	vec2 sx = dFdx(uv), sy = dFdy(uv);
+	sx.x = fract(sx.x + 0.5) - 0.5;  // o u salta na longitude 180°
+	sy.x = fract(sy.x + 0.5) - 0.5;
+	return vec3(v, max(abs(dot(g, sx * vec2(size))) + abs(dot(g, sy * vec2(size))), 0.001));
+}
+
 // Terra pela costa do mapa político (0..1, com a borda de um pixel de tela). known = false enquanto a costa não foi calculada.
 float coast_land(vec2 uv, out bool known) {
-	vec2 c = textureLod(coast_map, vec2(uv.x, clamp(uv.y, 0.0, 1.0)), 0.0).rg;
-	known = c.r != 0.0 || c.g != 0.0;
-	float km_px = max(fwidth(c.r), 0.001);
-	return smoothstep(-0.5 * km_px, 0.5 * km_px, c.r);
+	vec3 c = coast_sample(uv);
+	known = c.x != 0.0 || c.y != 0.0;
+	return smoothstep(-0.5 * c.z, 0.5 * c.z, c.x);
 }
 
 // A "terra sólida" da imagem de uma camada (solid, 0..1) cortada pela costa do mapa político, só a até 20 km dela: a costa da imagem passa até meio pixel
@@ -84,7 +102,7 @@ int political_owner(vec2 uv, float width, float coast_km, out float line, out fl
 	float texels_per_pixel = max(length(fwidth(p)), 0.0001);  // antes de qualquer desvio: derivada fora de fluxo condicional
 	ivec2 i0 = ivec2(floor(p)) - 1;
 	vec4 wx = political_bspline(fract(p.x)), wy = political_bspline(fract(p.y));
-	// Em terra perto do mar, o "ninguém" que é ÁGUA no mapa não vota: a costa desenhada pode passar um pouco além de onde dá para pintar, e a faixa
+	// Em terra perto da água, o "ninguém" que é ÁGUA no mapa não vota: a costa desenhada pode passar um pouco além de onde dá para pintar, e a faixa
 	// entre os dois ficava sem cor. Assim o país mais próximo cobre essa faixa (até ~1,5 pixel do mapa). Terra sem dono continua votando: sem isso o
 	// país vazava por cima dela em quadrados do tamanho do pixel do mapa, onde a borda pintada cruzava o litoral.
 	vec2 reach = 2.0 / vec2(size);
@@ -99,7 +117,9 @@ int political_owner(vec2 uv, float width, float coast_km, out float line, out fl
 		for (int i = 0; i < 4; i++) {
 			ivec2 texel = i0 + ivec2(i, j);
 			ids[j * 4 + i] = political_id(texel, size);
-			bool silent = coastal && ids[j * 4 + i] == 0 && height((vec2(texel) + 0.5) / vec2(size)) < 0.0;
+			vec2 center = (vec2(texel) + 0.5) / vec2(size);
+			// O lago fica acima do nível do mar: a altitude não o acusa, a marca da costa (G) sim.
+			bool silent = coastal && ids[j * 4 + i] == 0 && (height(center) < 0.0 || textureLod(coast_map, center, 0.0).g > 0.5);
 			w[j * 4 + i] = silent ? 0.0 : wx[i] * wy[j];
 		}
 	}

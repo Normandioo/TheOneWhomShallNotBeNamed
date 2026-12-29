@@ -69,11 +69,11 @@ func run() -> void:
 
 	# Recusas antes de gravar: a mensagem diz o que corrigir.
 	var why := hub.add_distribution(regiao, "cultura", true, true, [aren], [70.0])
-	if not why.contains("100%") or r.CompositionsOf(pais, hub.shown_t).size() != 1:
+	if not why.contains("100% (somam 70") or r.CompositionsOf(pais, hub.shown_t).size() != 1:
 		return fail("exclusiva e completa somando 70% deveria ser recusada: " + why)
 	if hub.add_distribution(regiao, "cultura", true, false, [aren, aren], [10.0, 20.0]) == "" or hub.add_distribution(0, "cultura", true, false, [aren], [10.0]) == "":
 		return fail("categoria repetida e lugar vazio deveriam ser recusados")
-	if hub.add_distribution(regiao, "cultura", true, false, [aren, vales], [80.0, 30.0]) == "":
+	if not hub.add_distribution(regiao, "cultura", true, false, [aren, vales], [80.0, 30.0]).contains("100% (somam 110"):
 		return fail("exclusivas passando de 100% deveriam ser recusadas")
 	ok("recusas: soma diferente de 100% na exclusiva completa, mais de 100% na exclusiva, categoria repetida, sem lugar")
 
