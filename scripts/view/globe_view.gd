@@ -21,11 +21,13 @@ const EvronMaps = preload("res://scripts/data/evron_maps.gd")
 
 var camera: GlobeCamera
 var tiles: TileLayer
-var _smooth_mesh: ArrayMesh
-var _relief_mesh: ArrayMesh  # malha fina do relevo 3D, feita na primeira vez
+const ReliefChunks = preload("res://scripts/view/ReliefChunks.cs")
+var _chunks: ReliefChunks  # o terreno e o mar do relevo 3D, feitos na primeira vez
+var _heights: Image        # a altitude atual (set_heights)
 var height_at := Callable()  # altitude em metros numa direção (Terrain.HeightAt)
 var _exaggeration := 0.0
 const PEAK_M := 10000.0  # shortcut: teto fixo para a câmera e o mouse; usar o pico real se um mundo passar disso
+var _pivot_mark: Control  # o ponto em volta do qual a vista gira, enquanto gira
 var places: PlaceLayer  # as presenças dos cadastros (discos e rótulos) sobre o globo
 var resources: PlaceLayer  # as ocorrências de recursos, numa camada própria
 var settlements: PlaceLayer  # os povoados da produção
@@ -36,6 +38,8 @@ var flat := false  # mapa plano (set_flat)
 var _material: ShaderMaterial
 const FlowLines = preload("res://scripts/view/FlowLines.cs")
 const FLOW_LINES := 5000
+const SATELLITE_MODE := 2  # GlobeMaterial.MODES["natural"]
+var _air: MeshInstance3D  # a atmosfera, só no satélite
 var _flow: MeshInstance3D      # linhas do vento ou das correntes
 var _flow_vectors: Image
 var _flow_center := Vector3.ZERO
@@ -73,6 +77,13 @@ func _ready() -> void:
 	_globe.mesh = _latlon_sphere(256, 128)
 	_globe.material_override = _material
 	viewport.add_child(_globe)
+	_air = MeshInstance3D.new()
+	_air.mesh = _latlon_sphere(128, 64)
+	_air.scale = Vector3.ONE * 1.06
+	_air.material_override = ShaderMaterial.new()
+	_air.material_override.shader = preload("res://shaders/atmosphere.gdshader")
+	_air.material_override.set_shader_parameter("radius", RADIUS)
+	viewport.add_child(_air)
 	_flow = MeshInstance3D.new()
 	_flow.material_override = ShaderMaterial.new()
 	_flow.material_override.shader = preload("res://shaders/flow_lines.gdshader")
@@ -96,6 +107,11 @@ func _ready() -> void:
 	pin.radius = RADIUS
 	viewport.add_child(pin)
 
+	_pivot_mark = Control.new()
+	_pivot_mark.set_anchors_preset(Control.PRESET_FULL_RECT)
+	_pivot_mark.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_pivot_mark.draw.connect(_draw_pivot)
+	add_child(_pivot_mark)
 	camera = GlobeCamera.new()
 	camera.radius = RADIUS
 	viewport.add_child(camera)
@@ -105,10 +121,27 @@ func _ready() -> void:
 
 func update(delta: float) -> void:
 	camera.advance(delta)
+	_pivot_mark.visible = camera.orbiting
+	_pivot_mark.queue_redraw()
+	_air.visible = not flat and _material.get_shader_parameter("mode") == SATELLITE_MODE
+	var raised := _chunks != null and camera.relief and not flat
+	_globe.visible = not raised
+	if _chunks != null:
+		_chunks.visible = raised
+		if raised:
+			_chunks.Update(camera.cam, _exaggeration)
 	if not flat:
 		tiles.update(camera.cam)
 	if _flow_vectors != null:
 		_update_flow()
+
+
+## Um anel deitado no chão, no centro da tela.
+func _draw_pivot() -> void:
+	for ring in [[Color(0, 0, 0, 0.55), 5.0], [Color(1, 1, 1, 0.95), 2.0]]:
+		_pivot_mark.draw_set_transform(_pivot_mark.size / 2.0, 0.0, Vector2(1.0, maxf(cos(camera.lean()), 0.25)))
+		_pivot_mark.draw_arc(Vector2.ZERO, 16.0, 0.0, TAU, 40, ring[0], ring[1], true)
+		_pivot_mark.draw_circle(Vector2.ZERO, ring[1], ring[0])
 
 
 ## null = sem linhas.
@@ -211,7 +244,8 @@ func _lift(n: Vector3) -> float:
 	var h: Array[float] = []
 	for corner in [Vector2(0, 0), Vector2(1, 0), Vector2(0, 1), Vector2(1, 1)]:
 		var p: Vector2 = base + corner + Vector2(0.5, 0.5)
-		h.append(height_at.call(EvronGeo.dir(90.0 - p.y / EvronMaps.HEIGHT_SIZE.y * 180.0, p.x / EvronMaps.HEIGHT_SIZE.x * 360.0 - 180.0)))
+		var bed: float = _chunks.BedAt(int(base.x + corner.x), int(base.y + corner.y)) if _chunks != null else 0.0
+		h.append(bed + height_at.call(EvronGeo.dir(90.0 - p.y / EvronMaps.HEIGHT_SIZE.y * 180.0, p.x / EvronMaps.HEIGHT_SIZE.x * 360.0 - 180.0)))
 	var metres := lerpf(lerpf(h[0], h[1], f.x), lerpf(h[2], h[3], f.x), f.y)
 	return 1.0 + maxf(metres, 0.0) * _exaggeration / (UNIT_KM * RADIUS * 1000.0)
 
@@ -228,17 +262,41 @@ func set_relief(exaggeration: float) -> void:
 	for layer in [places, resources, settlements, pin]:
 		layer.redraw()
 	camera.ceiling = RADIUS * PEAK_M * exaggeration / (UNIT_KM * RADIUS * 1000.0)
-	if on and not camera.relief and camera.tilt == 0.0:
-		camera.tilt = 0.6  # de cima o relevo quase não aparece: já começa inclinada
-	if on and _relief_mesh == null:
-		_smooth_mesh = _globe.mesh
-		_relief_mesh = _latlon_sphere(1024, 512)
-	if _relief_mesh != null:
-		_globe.mesh = _relief_mesh if on else _smooth_mesh
+	if on and _chunks == null:
+		_build_relief()
 	camera.ground = _lift
+	if on != camera.relief:
+		camera.tilt_to = 0.7 if on else 0.0  # de cima o relevo quase não aparece
 	camera.relief = on
 	tiles.visible = not on and not flat
 	_globe.scale = Vector3.ONE * (UNDER_TILES_SCALE if tiles.name_id != "" and tiles.visible else 1.0)
+
+
+## As linhas dos triângulos do relevo 3D, na cor do detalhe de cada pedaço (globe.gdshader).
+func set_mesh_lines(on: bool) -> void:
+	_material.set_shader_parameter("show_mesh", on)
+
+
+## A altitude mudou (pincel, outra data, ao abrir).
+func set_heights(heights: Image) -> void:
+	_heights = heights
+	if _chunks != null:
+		_chunks.SetHeights(heights)
+
+
+func _build_relief() -> void:
+	_chunks = ReliefChunks.new()
+	_globe.add_sibling(_chunks)
+	var rivers := PackedByteArray()
+	var water: Image
+	var folder := EvronMaps.directory()
+	if EvronMaps.world != "" and FileAccess.file_exists(folder + "rivers_indexed.rgbaf") and FileAccess.file_exists(folder + "Waterbodies.png"):
+		rivers = FileAccess.get_file_as_bytes(folder + "rivers_indexed.rgbaf")
+		water = EvronMaps.load_layer("Waterbodies.png")
+		if water != null:
+			water.convert(Image.FORMAT_RGB8)
+	_chunks.Setup(_material, RADIUS, rivers, water)
+	_chunks.SetHeights(_heights)
 
 
 ## Leva a câmera para olhar a direção n do globo, a `zoom` raios do centro (3 = o planeta inteiro; perto do chão, ~1,05).

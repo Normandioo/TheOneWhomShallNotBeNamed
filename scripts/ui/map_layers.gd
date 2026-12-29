@@ -12,9 +12,29 @@ const MAGMA := [Color(0.001, 0.000, 0.014), Color(0.113, 0.065, 0.277), Color(0.
 	Color(0.716, 0.215, 0.475), Color(0.904, 0.320, 0.388), Color(0.987, 0.536, 0.382), Color(0.997, 0.770, 0.535), Color(0.987, 0.991, 0.750)]
 const NINE := [0.0, 0.125, 0.25, 0.375, 0.5, 0.625, 0.75, 0.875, 1.0]
 # Altitude: o mar ocupa a metade esquerda e a terra a direita, então 0 m fica no centro (mesmos pontos do shader).
-const ALTITUDE_OFFSETS := [0.0, 0.499, 0.5, 0.62, 0.78, 0.92, 1.0]
-const ALTITUDE_COLORS := [Color(0.02, 0.05, 0.25), Color(0.45, 0.7, 0.9), Color(0.25, 0.55, 0.25), Color(0.85, 0.8, 0.45),
-	Color(0.6, 0.4, 0.25), Color(0.85, 0.82, 0.8), Color(0.98, 0.98, 0.98)]
+const ALTITUDE_OFFSETS := [0.00000, 0.12963, 0.20370, 0.27778, 0.35185, 0.42593, 0.46296, 0.49259, 0.49996, 0.50005, 0.50439, 0.51648, 0.53295, 0.56042, 0.59886, 0.63731, 0.69224, 0.76364, 0.80758, 0.85701, 0.93940, 1.00000]
+const ALTITUDE_COLORS := [Color(0.592, 0.000, 1.000),
+	Color(0.592, 0.000, 1.000),
+	Color(0.471, 0.133, 0.996),
+	Color(0.235, 0.361, 0.980),
+	Color(0.039, 0.596, 1.000),
+	Color(0.361, 0.737, 1.000),
+	Color(0.631, 0.859, 1.000),
+	Color(0.745, 0.894, 1.000),
+	Color(0.863, 0.957, 0.996),
+	Color(0.173, 0.431, 0.047),
+	Color(0.235, 0.800, 0.388),
+	Color(0.659, 0.890, 0.604),
+	Color(1.000, 0.851, 0.659),
+	Color(0.953, 0.812, 0.565),
+	Color(0.878, 0.671, 0.188),
+	Color(0.659, 0.604, 0.125),
+	Color(0.639, 0.553, 0.090),
+	Color(0.600, 0.408, 0.000),
+	Color(0.612, 0.361, 0.314),
+	Color(0.710, 0.529, 0.537),
+	Color(0.867, 0.867, 0.867),
+	Color(1.000, 1.000, 1.000)]
 
 const T_RAIN := "Média do mês em mm (Average = média mensal, não total anual). Estimado pelas regras de Köppen: confiança média. Roxo-escuro abaixo do início = menos de 20 mm."
 const T_HUM := "Umidade do Gleba (valor interno × 100). Faixa suposta, sem regra física para conferir: confiança baixa."
@@ -78,15 +98,15 @@ static var LAYERS := [  # static var (não const): Color8 não é aceito em expr
 		"text": T_HUM, "gradient": [NINE, VIRIDIS], "labels": ["0%", "50%", "100%"]},
 	{"group": "Clima", "menu": "Umidade — julho", "file": "Umidade Julho.png", "kind": "image", "title": "Umidade de julho",
 		"text": T_HUM, "gradient": [NINE, VIRIDIS], "labels": ["0%", "50%", "100%"]},
-	{"group": "Clima", "menu": "Clima de Köppen", "file": "Clima.png", "kind": "image", "nearest": true, "title": "Köppen-Geiger",
+	{"group": "Clima", "menu": "Clima de Köppen", "file": "Clima.png", "land": true, "kind": "image", "nearest": true, "title": "Köppen-Geiger",
 		"text": "Paleta padrão de Beck et al. (2018); as 24 classes estão em docs/calibracao.", "items": [
 		[Color8(0, 0, 255), "Af equatorial"], [Color8(70, 169, 255), "Aw savana"], [Color8(255, 0, 0), "BWh deserto quente"],
 		[Color8(245, 163, 0), "BSh estepe quente"], [Color8(198, 255, 78), "Cfa subtropical úmido"], [Color8(102, 255, 51), "Cfb oceânico"],
 		[Color8(56, 199, 255), "Dfb continental"], [Color8(0, 126, 126), "Dfc subártico"], [Color8(178, 178, 178), "ET tundra"],
 		[Color8(104, 104, 104), "EF gelo"]]},
-	{"group": "Clima", "menu": "Sombra de chuva", "file": "Rain shadows.png", "kind": "image", "title": "Sombra de chuva",
+	{"group": "Clima", "menu": "Sombra de chuva", "file": "Rain shadows.png", "land": true, "kind": "image", "title": "Sombra de chuva",
 		"text": T_REL, "gradient": [NINE, VIRIDIS], "labels": ["fraca", "", "forte"]},
-	{"group": "Clima", "menu": "Continentalidade", "file": "Continentalism.png", "kind": "image", "title": "Continentalidade",
+	{"group": "Clima", "menu": "Continentalidade", "file": "Continentalism.png", "land": true, "kind": "image", "title": "Continentalidade",
 		"text": "Caráter continental do clima (escala do Gleba, não calibrada)."},
 	{"group": "Clima", "menu": "Ventos", "file": "Ventos.png", "flow": "Ventos vetores.png", "flow_land": true, "kind": "image", "title": "Ventos de superfície",
 		"text": "Pressão e sentido do vento nas costas. Nos planetas gerados: vento do mês da data exibida, em linhas; azul mais escuro = mais forte.", "items": [
@@ -101,25 +121,25 @@ static var LAYERS := [  # static var (não const): Color8 não é aceito em expr
 	{"group": "Clima", "menu": "Frente polar", "file": "polar front.png", "kind": "image", "nearest": true, "title": "Frente polar",
 		"text": "Posição da frente polar no momento da exportação. Nos planetas gerados: azul = janeiro, vermelha = julho."},
 
-	{"group": "Ecologia", "menu": "Biomas", "file": "BiomasGleba.png", "kind": "image", "nearest": true, "title": "Biomas do Gleba",
+	{"group": "Ecologia", "menu": "Biomas", "file": "BiomasGleba.png", "land": true, "kind": "image", "nearest": true, "title": "Biomas do Gleba",
 		"text": "Classificação própria do Gleba (100% das cores conferidas). Deserto e terreno rochoso têm a mesma cor.", "items": [
 		[Color8(255, 246, 213), "Deserto / rochoso"], [Color8(135, 222, 205), "Tundra"], [Color8(236, 236, 236), "Geleira"],
 		[Color8(44, 160, 90), "Taiga"], [Color8(0, 85, 0), "Floresta de coníferas"], [Color8(113, 200, 55), "Floresta temperada mista"],
 		[Color8(205, 222, 135), "Estepe"], [Color8(200, 113, 55), "Mediterrânea"], [Color8(198, 175, 233), "Campos de montanha"],
 		[Color8(255, 221, 85), "Savana"], [Color8(212, 170, 0), "Floresta tropical seca"], [Color8(68, 120, 33), "Floresta tropical úmida"],
 		[Color8(255, 255, 255), "Água"]]},
-	{"group": "Ecologia", "menu": "Vegetação", "file": "Vegetação.png", "kind": "image", "title": "Composição da vegetação",
+	{"group": "Ecologia", "menu": "Vegetação", "file": "Vegetação.png", "land": true, "kind": "image", "title": "Composição da vegetação",
 		"text": "Canais de cor misturados: quanto mais forte, maior a fração.", "items": [
 		[Color(0.1, 0.8, 0.1), "Gramíneas"], [Color(0.85, 0.1, 0.1), "Arbustos"], [Color(0.1, 0.2, 0.9), "Árvores"], [Color(0, 0, 0), "Sem vegetação"]]},
 
-	{"group": "Solos", "menu": "Textura do solo", "file": "Soil Texture.png", "kind": "image", "title": "Textura do solo",
+	{"group": "Solos", "menu": "Textura do solo", "file": "Soil Texture.png", "land": true, "kind": "image", "title": "Textura do solo",
 		"text": "Canais de cor misturados.", "items": [
 		[Color(0.9, 0.1, 0.1), "Areia"], [Color(0.1, 0.8, 0.1), "Silte"], [Color(0.1, 0.2, 0.9), "Argila"]]},
-	{"group": "Solos", "menu": "Riqueza do solo", "file": "Soil Richness.png", "kind": "image", "title": "Riqueza do solo",
+	{"group": "Solos", "menu": "Riqueza do solo", "file": "Soil Richness.png", "land": true, "kind": "image", "title": "Riqueza do solo",
 		"text": "Índice de nutrientes do Gleba. Faixa suposta: confiança baixa.", "gradient": [NINE, VIRIDIS], "labels": ["0%", "50%", "100%"]},
-	{"group": "Solos", "menu": "Espessura do solo", "file": "Soil Depth.png", "kind": "image", "title": "Espessura do solo",
+	{"group": "Solos", "menu": "Espessura do solo", "file": "Soil Depth.png", "land": true, "kind": "image", "title": "Espessura do solo",
 		"text": T_REL, "gradient": [NINE, VIRIDIS], "labels": ["rasa", "", "profunda"]},
-	{"group": "Solos", "menu": "Permeabilidade do solo", "file": "Soil Permeability.png", "kind": "image", "title": "Permeabilidade do solo",
+	{"group": "Solos", "menu": "Permeabilidade do solo", "file": "Soil Permeability.png", "land": true, "kind": "image", "title": "Permeabilidade do solo",
 		"text": T_REL, "gradient": [NINE, VIRIDIS], "labels": ["baixa", "", "alta"]},
 
 	{"group": "Hidrologia", "menu": "Terra e água", "file": "Landmask.png", "kind": "image", "nearest": true, "title": "Terra e água",
@@ -153,7 +173,7 @@ static var LAYERS := [  # static var (não const): Color8 não é aceito em expr
 		"text": "Limites e colisões; as cores não identificam o tipo de limite."},
 	{"group": "Geologia", "menu": "Orogenia", "file": "Orogeny Strenght.png", "kind": "image", "title": "Intensidade da orogenia",
 		"text": T_REL, "gradient": [NINE, VIRIDIS], "labels": ["fraca", "", "forte"]},
-	{"group": "Geologia", "menu": "Vulcanismo", "file": "Vulcanismo.png", "kind": "image", "nearest": true, "title": "Vulcanismo",
+	{"group": "Geologia", "menu": "Vulcanismo", "file": "Vulcanismo.png", "land": true, "kind": "image", "nearest": true, "title": "Vulcanismo",
 		"text": "Nomes prováveis (hipótese). A versão escura de cada cor parece ser atividade menor.", "items": [
 		[Color8(0, 250, 50), "Arco / montanha"], [Color8(255, 255, 255), "Zona de colisão"], [Color8(250, 0, 0), "Rifte / dorsal"],
 		[Color8(250, 150, 0), "Ponto quente"]]},

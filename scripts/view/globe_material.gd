@@ -167,15 +167,31 @@ func _load_season() -> bool:
 	return true
 
 
+signal heights_changed(height: Image)
+
+
 func set_height(height: Image) -> void:
 	height_texture = ImageTexture.create_from_image(height)
 	material.set_shader_parameter("height_map", height_texture)
+	material.set_shader_parameter("sea_uv", _deep_point(height))
+	heights_changed.emit(height)
+
+
+## Um ponto de mar fundo: a cor que as camadas só de terra têm ali é a de "sem dado".
+static func _deep_point(height: Image) -> Vector2:
+	var deepest := Vector2i.ZERO
+	for y in range(0, height.get_height(), 32):
+		for x in range(0, height.get_width(), 32):
+			if height.get_pixel(x, y).r < height.get_pixelv(deepest).r:
+				deepest = Vector2i(x, y)
+	return (Vector2(deepest) + Vector2(0.5, 0.5)) / Vector2(height.get_size())
 
 
 ## Reenvia a altitude editada para a GPU (a imagem inteira: 32 MiB). Os blocos usam a mesma textura.
 ## shortcut: sem atualização parcial de textura no Godot; se ficar lento, dividir a altitude em blocos editáveis.
 func refresh_height(height: Image) -> void:
 	height_texture.update(height)
+	heights_changed.emit(height)
 
 
 # = uniform `mode` do globe.gdshader; "tiles" mostra a imagem de base enquanto os blocos (TileLayer) não cobrem
@@ -224,6 +240,7 @@ func set_sea_ice(on: bool) -> bool:
 func show_layer(layer: Dictionary) -> void:
 	material.set_shader_parameter("mode", MODES[layer["kind"]])
 	material.set_shader_parameter("nearest", layer.get("nearest", false))
+	material.set_shader_parameter("land_only", layer.get("land", false))
 	if layer["kind"] == "season" and not _load_season():
 		push_error("temperatura sazonal: rode python tools/import_maps.py (faltam os mapas em °C)")
 	# Vento e correntes dos planetas gerados: a direção por ponto, que o shader anima. O Evron (Gleba) só tem a imagem.
@@ -245,7 +262,9 @@ func show_layer(layer: Dictionary) -> void:
 		file = layer["fallback"]
 	var experimental := file == "natural_satellite.png"
 	material.set_shader_parameter("experimental", experimental)
-	if not experimental and _satellite_loaded:
+	# Planeta gerado: o satélite desenha a rede de rios do gerador, e não a linha tirada das cores do Waterflow.
+	var network: bool = layer["kind"] == "natural" and EvronMaps.world != "" and FileAccess.file_exists(EvronMaps.directory() + "rivers_indexed.rgbaf")
+	if not experimental and not network and _satellite_loaded:
 		_unload_satellite()
 	if layer["kind"] != "natural" or experimental:
 		if material.get_shader_parameter("rivers_on"):
@@ -276,7 +295,7 @@ func show_layer(layer: Dictionary) -> void:
 		if img.get_width() > 4096 and pyramid != "" and FileAccess.file_exists(
 				EvronMaps.directory() + "tiles/" + pyramid + "/manifest.json"):
 			img.resize(4096, 2048, Image.INTERPOLATE_BILINEAR)
-		if experimental:
+		if experimental or network:
 			_load_satellite()
 		else:
 			_load_rivers()
@@ -352,5 +371,4 @@ func _unload_satellite() -> void:
 		RenderingServer.global_shader_parameter_set("satellite_river_atlas", EMPTY_MAP_TEXTURE)
 		_satellite_river_atlas = null
 	_satellite_optics = null
-	_satellite_river_atlas = null
 	_satellite_loaded = false

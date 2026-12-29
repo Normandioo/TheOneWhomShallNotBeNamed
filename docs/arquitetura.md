@@ -70,7 +70,7 @@ scripts/
     TerritoryEdit.cs uma pincelada de território como DADO: pixels mexidos, dono antes e depois (8 bytes por pixel); vai na mesma pilha de desfazer
   view/            o globo na tela.
     globe_material.gd  o material (globe.gdshader); único lugar que escreve nos uniforms; guarda só a camada da tela
-    globe_camera.gd    gira em volta do globo e dá zoom logarítmico, da órbita a ~17 km do chão; a luz vai junto
+    globe_camera.gd    gira em volta do globo e dá zoom logarítmico, da órbita a ~17 km do chão; a luz vai junto; o botão direito gira a vista em volta do ponto no centro da tela, como no KSP
     globe_view.gd      SubViewport com a esfera e a câmera; converte a tela em ponto da superfície (hover e clique)
     tile_layer.gd      camada em blocos: escolhe os blocos da pirâmide pelo zoom, carrega em threads, cache limitado
     place_layer.gd     as presenças dos cadastros sobre o globo: discos translúcidos com aro, rótulos de tamanho fixo, uma cor por camada
@@ -147,7 +147,7 @@ docs/calibracao/   calibração dos mapas do Gleba (JSON, PDF e os scripts que a
 - `PlanetClimate.cs` (fase 3) calcula temperatura, chuva, Köppen, correntes e vento da altitude e dos lagos, com três controles (temperatura, umidade, inclinação do eixo). Vento, chuva e gelo no mar têm um mapa por mês e seguem a data do mundo. Desde a versão 3 a chuva do relevo decide quanta água cada rio leva.
   Ajustado com o relevo do Evron contra o Gleba: mesmo grupo de Köppen em 73% da terra, correlação da chuva 0,71 (0,59 em janeiro, 0,69 em julho), erro médio de temperatura de 2,6 a 2,8 °C. Vento e correntes aparecem em linhas animadas (`scripts/view/FlowLines.cs`, `shaders/flow_lines.gdshader`). `gerar_planeta.gd --clima <pasta>` refaz só o clima de um mundo.
 - Satélite dos planetas: `PlanetSatellite.cs` (as contas de `build_natural.py` e `build_rivers.py`, que continuam sendo os do Evron; mudou uma regra lá, mude aqui). `planet_writer.start_satellite` roda numa thread sem esperar; o `main` confere a cada 2 s, refaz o menu de camadas e avisa. `satelite.pendente` na pasta faz recomeçar se o programa fechar no meio.
-- Relevo 3D (Sobreposições): o vertex shader do globo sobe a terra (`relief_3d`), e `PlaceLayer.lift`, as linhas de vento e `GlobeView.pick` acompanham. Os blocos de alta resolução somem enquanto ligado.
+- Relevo 3D (Sobreposições): o vertex shader do globo sobe a terra (`relief_3d`), e `PlaceLayer.lift`, as linhas de vento e `GlobeView.pick` acompanham. O terreno e o mar são desenhados em pedaços de 16×16 quadros (`ReliefChunks`), com o mesmo material: cada pedaço fica com um ponto a cada 10, 20, 40 ou 80 km conforme o erro que a malha grossa teria na tela, e a borda encosta no vizinho mais grosso. Nos planetas gerados, `ReliefBed` ajusta só o desenho: o chão sob os rios só desce até a foz e os lagos ficam planos. Os blocos de alta resolução somem enquanto ligado. A rosa dos ventos (`scripts/ui/compass_rose.gd`) mostra o norte e volta a ele.
 - `PlanetGeology.cs` (fase 4) deriva biomas, rochas, províncias, vulcanismo, solos e vegetação das placas, da altitude e do clima, nas cores dos mapas do Gleba. Não mexe na altitude.
 - Desde a versão 5 do gerador há cordilheiras de sub-placa (`Stream` 8), arquipélagos (`Stream` 9) e bacias escavadas depois da erosão para os lagos (`Stream` 10). Mundos de versões anteriores não têm essas serras no relevo, e a geologia refeita neles as ignora. shortcut: as ilhas de ponto quente não ganham rocha vulcânica; marcar quando os recursos precisarem.
 - `PlanetMinerals.cs` calcula as jazidas de um mundo pronto (69 minerais em 25 tipos) e as rochas com minério espalhadas pela terra (regras em `docs/recursos/jazidas.md`). `RegistryMinerals.cs` as grava como pontos de recurso (origem `importada`), uma vez só: num planeta novo, na primeira abertura (`minerais.pendente`); num já criado, pelo botão da janela Recursos, que Ctrl+Z desfaz. shortcut: o modo Recursos desenha até 400 lugares, os maiores primeiro.
@@ -321,7 +321,7 @@ e o raciocínio de cada método estão em `docs/alternativas-fronteiras.md`.
   do país segue a costa do mapa. Cada pincelada, balde ou "apagar tudo" é **um comando** (`TerritoryEdit`, 8 bytes por pixel) na mesma pilha de desfazer do terreno (Ctrl+Z / Ctrl+Y). A área em km² pesa cada linha pela largura real
   dos pixels (perto do polo eles são estreitos) e é guardada até a próxima edição.
 - **Interface:** na ficha de um **país**, a seção "Território" mostra a área, o seletor de cor (a prévia vai para a paleta enquanto o seletor está aberto; ao fechar, grava), **Pintar território** e **Apagar território**.
-  "Pintar território" abre a barra (canto inferior direito): Pincel, Balde, Borracha, raio, "Só em terra", área e Terminar (Esc). Com o modo ligado, o **botão esquerdo pinta** (o direito gira a câmera) e o anel do pincel aparece sob o mouse;
+  "Pintar território" abre a barra (canto inferior direito): Pincel, Balde, Borracha, raio, "Só em terra", área e Terminar (Esc). Com o modo ligado, o **botão esquerdo pinta** (o do meio move o globo e o direito muda o ângulo) e o anel do pincel aparece sob o mouse;
   escolher uma ferramenta de terreno sai do modo. O painel "Presenças no mapa" liga e desliga a camada pela caixa "Fronteira política", e o **clique no território seleciona o país dono do pixel** (abre a ficha).
   Excluir o país apaga o território dele; um país sem cor na paleta (alfa 0) não é desenhado.
 - **No shader** (`political.gdshaderinc`, usado pelo globo e pelos blocos): parâmetros globais `political_map` (RG8: dono = r + 256·g), `political_palette` (256 × 256: cor do país de id por `(id & 255, id >> 8)`) e `political_on`,
@@ -435,7 +435,7 @@ godot --path . -s tests/demo_janelas.gd                                         
 
 - Ferramentas: Navegar, Elevar, Rebaixar, Nivelar (puxa para a altura do ponto inicial), Suavizar (média 3×3) e
   **Montanhas** e **Erosão** (procedurais, ver abaixo). Controle de *Rugosidade* (quanto o ruído manda na forma).
-  Com um pincel ativo, o botão esquerdo pinta e o direito gira a câmera. Ctrl+Z desfaz, Ctrl+Y ou Ctrl+Shift+Z refaz.
+  Com um pincel ativo, o botão esquerdo pinta, o do meio move o globo e o direito muda o ângulo. Ctrl+Z desfaz, Ctrl+Y ou Ctrl+Shift+Z refaz.
 - O peso do pincel cai de 1 no centro a 0 na borda sem degrau; o disco é medido pela superfície da esfera, atravessa
   a longitude 180° e cobre os polos.
 - **Montanhas:** soma ao terreno um ruído de cristas (ridged multifractal, 6 oitavas, cristas de ~20 a 320 km, com

@@ -15,6 +15,8 @@ uniform bool experimental = false;
 uniform sampler2D layer_linear : source_color, filter_linear_mipmap_anisotropic, repeat_enable; // camada atual, valores contínuos
 uniform sampler2D layer_nearest : source_color, filter_nearest, repeat_enable; // a mesma camada, para categorias
 uniform bool nearest = false;
+uniform bool land_only = false;  // a camada só tem dado em terra (biomas, solos...): a água dela segue a costa do mapa
+uniform vec2 sea_uv;             // um ponto de mar fundo, de onde sai a cor de "sem dado"
 uniform bool flow_on = false;    // vento ou correntes: traços que correm no sentido do fluxo
 uniform sampler2DArray flow_map : filter_linear, repeat_enable;  // R = leste, G = norte, 0,5 = parado (±4); uma fatia por mês (correntes: uma só)
 uniform float month = 0.0;       // 0 = meados de janeiro, 0..12
@@ -44,6 +46,16 @@ varying vec3 obj_pos;
 // Mapa plano: a mesma malha (uma grade de lat/lon com UV equiretangular) desdobrada no plano z = 0, com x = lon · raio e y = lat · raio.
 // O fragmento continua lendo a direção da esfera (obj_pos): é o mesmo mapa, só a geometria muda.
 uniform float flat_map = 0.0;
+// Relevo 3D em pedaços de 16×16 quadros (ReliefChunks.cs), com este mesmo material: UV2.x = 2 é terra, 1 é mar, 0 é o globo comum.
+// Cada instância diz o canto dela na grade da altitude, o passo entre os vértices e quantas vezes o vizinho de cada lado é mais grosso.
+uniform sampler2D relief_bed : filter_linear, repeat_enable, hint_default_black;  // metros a somar: leito dos rios e nível dos lagos (ReliefBed)
+uniform float chunk_radius = 6.371;  // o raio do globo na cena
+const float CHUNK = 16.0;            // quadros em cada lado de um pedaço
+varying flat float piece;
+varying flat float chunk_step;
+varying float mesh_metres;  // a altura do triângulo neste ponto, sem o exagero
+uniform bool show_mesh = false;  // as linhas dos triângulos por cima do mapa
+varying vec2 mesh_cell;  // a posição na grade do pedaço: inteiro = vértice
 uniform float relief_3d = 0.0;  // quantas vezes a altura da terra é exagerada na forma do globo (0 = esfera lisa)
 // Onde a água editada difere da do Gleba, costa e lagos (Terrain.CoastChangeImage): 1 = virou terra, 0,5 = virou água. Os mapas de imagem seguem a costa nova.
 uniform sampler2D coast_change : hint_default_black, filter_nearest, repeat_enable;
@@ -51,14 +63,33 @@ uniform sampler2D coast_change : hint_default_black, filter_nearest, repeat_enab
 uniform sampler2D coast_change_soft : hint_default_black, filter_linear_mipmap, repeat_enable;
 
 vec3 altitude_color(float h) {
-	float t = h < 0.0 ? 0.5 + 0.5 * h / -SEA_FLOOR : 0.5 + 0.5 * h / PEAK;
-	t = clamp(t, 0.0, 1.0);
-	if (t < 0.499) return mix(vec3(0.02, 0.05, 0.25), vec3(0.45, 0.7, 0.9), t / 0.499);
-	if (t < 0.5) return vec3(0.45, 0.7, 0.9);
-	if (t < 0.62) return mix(vec3(0.25, 0.55, 0.25), vec3(0.85, 0.8, 0.45), (t - 0.5) / 0.12);
-	if (t < 0.78) return mix(vec3(0.85, 0.8, 0.45), vec3(0.6, 0.4, 0.25), (t - 0.62) / 0.16);
-	if (t < 0.92) return mix(vec3(0.6, 0.4, 0.25), vec3(0.85, 0.82, 0.8), (t - 0.78) / 0.14);
-	return mix(vec3(0.85, 0.82, 0.8), vec3(0.98, 0.98, 0.98), (t - 0.92) / 0.08);
+	const float M[22] = float[](-13500.0, -10000.0, -8000.0, -6000.0, -4000.0, -2000.0, -1000.0, -200.0, -1.0, 1.0, 80.0, 300.0, 600.0, 1100.0, 1800.0, 2500.0, 3500.0, 4800.0, 5600.0, 6500.0, 8000.0, 9103.4);
+	const vec3 C[22] = vec3[](
+		vec3(0.592, 0.000, 1.000),
+		vec3(0.592, 0.000, 1.000),
+		vec3(0.471, 0.133, 0.996),
+		vec3(0.235, 0.361, 0.980),
+		vec3(0.039, 0.596, 1.000),
+		vec3(0.361, 0.737, 1.000),
+		vec3(0.631, 0.859, 1.000),
+		vec3(0.745, 0.894, 1.000),
+		vec3(0.863, 0.957, 0.996),
+		vec3(0.173, 0.431, 0.047),
+		vec3(0.235, 0.800, 0.388),
+		vec3(0.659, 0.890, 0.604),
+		vec3(1.000, 0.851, 0.659),
+		vec3(0.953, 0.812, 0.565),
+		vec3(0.878, 0.671, 0.188),
+		vec3(0.659, 0.604, 0.125),
+		vec3(0.639, 0.553, 0.090),
+		vec3(0.600, 0.408, 0.000),
+		vec3(0.612, 0.361, 0.314),
+		vec3(0.710, 0.529, 0.537),
+		vec3(0.867, 0.867, 0.867),
+		vec3(1.000, 1.000, 1.000));
+	int i = 1;
+	while (i < 21 && h > M[i]) i++;
+	return mix(C[i - 1], C[i], clamp((h - M[i - 1]) / (M[i] - M[i - 1]), 0.0, 1.0));
 }
 
 // --- Mapa político (docs/mapa-politico.md, etapa 2): as cores e as medidas vêm de tools/mapa_politico.py, que as tirou da referência. Tudo em sRGB.
@@ -239,10 +270,52 @@ vec3 political_style(vec3 n, vec2 uv, float h, vec2 frag) {
 	return mix(col, vec3(0.12, 0.14, 0.15), 0.85 * dist_fade * (1.0 - smoothstep(0.45, 1.0, abs(d) / km_px)));
 }
 
+// Um vértice de um pedaço: `node` = ponto da grade da altitude. As linhas 0 e a última são os polos. `dir` = a direção, sem o relevo.
+vec3 place(vec2 node, float kind, out vec3 dir, out float metres) {
+	vec2 size = vec2(textureSize(height_map, 0));
+	bool pole = node.y <= 0.0 || node.y >= size.y;
+	node.x = mod(node.x, size.x);  // a longitude 180° é o mesmo vértice dos dois lados
+	vec2 uv = vec2((node.x + 0.5) / size.x, pole ? step(size.y, node.y) : (node.y + 0.5) / size.y);
+	float lat = PI * (0.5 - uv.y), lon = TAU * (uv.x - 0.5);
+	dir = vec3(cos(lat) * sin(lon), sin(lat), cos(lat) * cos(lon));
+	float h = 0.0;
+	if (kind == 2.0) {
+		// O fundo do mar fica raso: com a profundidade real, o mar subiria pela encosta de quem está ao lado dele.
+		vec2 at = vec2(pole ? 0.5 / size.x : uv.x, clamp(uv.y, 0.5 / size.y, 1.0 - 0.5 / size.y));  // um ponto só no polo, sem fresta
+		h = max(textureLod(height_map, at, 0.0).r + textureLod(relief_bed, at, 0.0).r, -30.0);
+	}
+	metres = h;
+	return dir * chunk_radius * (1.0 + h * relief_3d / 6371000.0);
+}
+
 void vertex() {
+	piece = UV2.x;
 	obj_pos = VERTEX;
-	if (relief_3d > 0.0 && flat_map < 0.5) {
-		VERTEX *= 1.0 + max(textureLod(height_map, UV, 1.0).r, 0.0) * relief_3d / 6371000.0;
+	if (piece > 0.5) {
+		vec2 ij = round(VERTEX.xz);
+		chunk_step = INSTANCE_CUSTOM.z;
+		mesh_cell = ij;
+		int edges = int(INSTANCE_CUSTOM.w + 0.5);
+		float ratio = 1.0;
+		vec2 along = vec2(0.0);
+		if (ij.x == 0.0 || ij.x == CHUNK) {
+			ratio = float(1 << ((ij.x == 0.0 ? edges : edges >> 3) & 7));
+			along = vec2(0.0, 1.0);
+		}
+		if ((ij.y == 0.0 || ij.y == CHUNK) && ratio == 1.0) {
+			ratio = float(1 << ((ij.y == 0.0 ? edges >> 6 : edges >> 9) & 7));
+			along = vec2(1.0, 0.0);
+		}
+		// Na borda com um vizinho mais grosso, o vértice vai para o vértice dele mais perto: os triângulos de sobra somem, sem fresta.
+		float off = mod(dot(ij, along), ratio);
+		ij += along * (off * 2.0 < ratio ? -off : ratio - off);
+		mesh_cell = ij;
+		vec3 dir;
+		float metres;
+		VERTEX = place(INSTANCE_CUSTOM.xy + ij * chunk_step, piece, dir, metres);
+		mesh_metres = metres;
+		NORMAL = dir;
+		obj_pos = NORMAL * chunk_radius;
 	}
 	if (flat_map > 0.5) {
 		float r = length(VERTEX);
@@ -285,6 +358,7 @@ vec3 flow_background(vec2 uv, float h) {
 void fragment() {
 	vec3 n = normalize(obj_pos);
 	vec2 uv = globe_uv(n);
+	vec2 uv_true = uv;  // as linhas dos rios não mudam de lugar na costa do 3D
 	float h = height(uv);
 
 	// O u salta de 1 para 0 na longitude 180°, e a derivada desse salto escolheria o mipmap mais grosso (uma costura).
@@ -292,6 +366,36 @@ void fragment() {
 	vec2 dx = dFdx(uv), dy = dFdy(uv);
 	vec2 uv_alt = vec2(fract(uv.x + 0.5), uv.y);
 	vec2 dx_alt = dFdx(uv_alt), dy_alt = dFdy(uv_alt);
+	// Relevo 3D: em costa baixa o terreno é quase o nível do mar, e vale o mapa como ele é (a mesma costa do 2D). Em paredão, a
+	// parte da encosta que passa da linha do mapa ficaria pintada de mar: ali a cor é lida só dos pontos de terra em volta.
+	// As derivadas acima são as do ponto de verdade.
+	if (piece == 2.0 && mesh_metres * relief_3d > 1500.0) {
+		vec2 size = vec2(textureSize(height_map, 0));
+		vec2 p = uv * size - 0.5;
+		float found = 0.0;
+		// Primeiro os quatro pontos da altitude em volta; no pedaço grosso, se ali for tudo mar, os quatro vértices do triângulo.
+		for (float s = 1.0; s <= chunk_step && found == 0.0; s *= max(chunk_step, 2.0)) {
+			vec2 base = floor(p / s);
+			vec2 f = p / s - base;
+			vec2 sum = vec2(0.0);
+			for (int i = 0; i < 4; i++) {
+				vec2 k = vec2(float(i & 1), float(i >> 1));
+				vec2 at = ((base + k) * s + 0.5) / size;
+				vec2 w = mix(1.0 - f, f, k);
+				float weight = height(at) >= 0.0 ? w.x * w.y + 1e-4 : 0.0;
+				sum += at * weight;
+				found += weight;
+			}
+			if (found > 0.0) {
+				uv = sum / found;
+			}
+		}
+		if (found == 0.0) {
+			discard;  // só mar em volta: aparece a água
+		}
+		h = height(uv);
+		n = vec3(cos((0.5 - uv.y) * PI) * sin((uv.x - 0.5) * TAU), sin((0.5 - uv.y) * PI), cos((0.5 - uv.y) * PI) * cos((uv.x - 0.5) * TAU));
+	}
 	if (abs(dx_alt.x) + abs(dy_alt.x) < abs(dx.x) + abs(dy.x)) {
 		dx = dx_alt;
 		dy = dy_alt;
@@ -305,20 +409,26 @@ void fragment() {
 	SPECULAR = 0.0;
 	ROUGHNESS = 1.0;
 	if (mode == 1) {
-		col = pow(altitude_color(h), vec3(2.2)); // cores da legenda são sRGB; ALBEDO é linear
+		// Terra e água pela costa do mapa (a do político); a altitude só escolhe o tom.
+		bool known;
+		float land = coast_land(uv, known);
+		float lake = smoothstep(0.3, 0.7, coast_sample(uv).y);
+		col = !known ? altitude_color(h) : mix(mix(altitude_color(min(h, -1.0)), vec3(0.66, 0.66, 1.0), lake), altitude_color(max(h, 1.0)), land);
+		col = pow(col, vec3(2.2)); // cores da legenda são sRGB; ALBEDO é linear
 	} else if (mode == 2) {
 		vec4 nat = lin;
 		if (experimental) {
 			float wet;
 			col = satellite_surface(nat, n, uv, h, detail_m, wet);
-			SPECULAR = 0.14 * wet;
-			ROUGHNESS = mix(1.0, 0.36, wet);
+			SPECULAR = 0.13 * wet;
+			ROUGHNESS = mix(1.0, 0.58, wet);  // mar com ondas: um brilho largo e fraco, não um ponto branco
 		} else {
 		// natural.png: RGB = terra e gelo, A = superfície sólida. O resto é água: o mar pintado ao vivo pela altitude;
-		// acima do nível do mar (lagos) a cor da água vem da imagem (doce ou salgada).
+		// nos lagos acima do nível do mar a cor da água vem da imagem (doce ou salgada). O mar que o recorte leva sobre chão >= 0 continua mar.
+		vec3 shore = coast_sample(uv);
 		solid = coast_clip(uv, smoothstep(0.3, 0.7, nat.a));
 		float lat = asin(clamp(n.y, -1.0, 1.0));
-		vec3 water = h >= 0.0 ? nat.rgb : pow(water_color(min(h, -30.0), lat), vec3(2.2));  // lago pintado: acima do mar, como água rasa
+		vec3 water = h >= 0.0 && shore.y > 0.0 ? nat.rgb : pow(water_color(min(h, -30.0), lat), vec3(2.2));  // lago pintado: acima do mar, como água rasa
 		// Detalhe fino na terra e no gelo: brilho e relevo que a imagem não tem (sintetizado, semente fixa).
 		vec3 pos_m = n * RADIUS;
 		float px_m = length(fwidth(pos_m));
@@ -327,31 +437,71 @@ void fragment() {
 		col = nat.rgb * (1.0 + 0.22 * fd.x * solid);
 		detail_m = fd.y * rough * solid;
 		col = mix(water, col, solid);
+		{
+			// A altura da terra ali: a maior dos 4 pontos em volta (o do mar puxaria para baixo).
+			ivec2 size = textureSize(height_map, 0), at = ivec2(floor(uv * vec2(size) - 0.5));
+			float high = 0.0;
+			for (int k = 0; k < 4; k++) {
+				high = max(high, texelFetch(height_map, ivec2((at.x + (k & 1) + size.x) % size.x, clamp(at.y + (k >> 1), 0, size.y - 1)), 0).r);
+			}
+			float sand;
+			col = beach_paint(col, shore, high, pos_m, lat, sand);
+			detail_m *= 1.0 - 0.8 * sand;
+		}
 		// Rio: o vetor até a linha central, interpolado entre texels, dá a distância certa em qualquer ponto; a margem
 		// fica nítida com 100 m ou 5 km de largura. Mais fino que um pixel da tela, vira um traço de 1 pixel com
 		// opacidade = largura / pixel (de longe o rio quase some, como nas fotos da órbita).
 		float river = 0.0;
-		if (rivers_on) {
+		if (satellite_rivers_on > 0.5) {
+			// Planeta gerado: os trechos da rede de verdade (cada ponto liga-se a quem o recebe), sem falha nem espinho.
+			float ice;
+			snow_tone(nat.rgb, ice);
+			river = satellite_river(uv, sqrt(max(0.0, 1.0 - n.y * n.y)), max(px_m * 0.001, 1e-4), 0.0, 3.0) * solid * (1.0 - ice);
+		} else if (rivers_on) {
 			float dist_km = length(textureLod(river_offset, uv, 0.0).rg);
 			float w_km = RIVER_W_MIN * pow(RIVER_W_MAX / RIVER_W_MIN, textureLod(river_width, uv, 0.0).r);
 			float px_km = max(px_m * 0.001, 1e-4);
 			float line_km = max(w_km, px_km);
 			river = clamp((0.5 * line_km - dist_km) / px_km + 0.5, 0.0, 1.0) * min(1.0, w_km / px_km) * solid;
-			col = mix(col, pow(vec3(0.08, 0.17, 0.20), vec3(2.2)), river);
-			detail_m *= 1.0 - river;
 		}
+		col = mix(col, pow(vec3(0.08, 0.17, 0.20), vec3(2.2)), river);
+		detail_m *= 1.0 - river;
 		// A água reflete o sol (o brilho que corre pelo oceano nas fotos da órbita); a terra não.
 		float wet = max(1.0 - solid, river);
-		SPECULAR = 0.35 * wet;
-		ROUGHNESS = mix(1.0, 0.32, wet);
+		SPECULAR = 0.13 * wet;
+		ROUGHNESS = mix(1.0, 0.58, wet);
 		}
-		// Halo azul da atmosfera na borda do disco.
-		EMISSION = vec3(0.10, 0.22, 0.55) * pow(1.0 - clamp(dot(geo_normal, VIEW), 0.0, 1.0), 4.0);
+		float snow;
+		col = snow_tone(col, snow);
+		detail_m *= 1.0 - 0.6 * snow;
+		EMISSION = air_glow(dot(geo_normal, VIEW));
 	}
 	if (mode == 3) {
 		vec2 tuv = vec2(uv.x, clamp(uv.y, 0.0, 1.0));
 		float c = mix(textureLod(temp_jan, tuv, 0.0).r, textureLod(temp_jul, tuv, 0.0).r, season_july);
 		col = textureLod(temp_ramp, vec2(clamp((c + 20.0) / 60.0, 0.0, 1.0), 0.5), 0.0).rgb;
+	}
+	// Camadas só de terra: os pixels da imagem viram a mesma costa dos outros mapas. Onde é água, a cor de "sem dado"; onde é terra e a
+	// imagem está vazia, o dado do ponto de terra mais perto.
+	if (mode == 0 && land_only && !flow_on) {
+		vec3 c = coast_sample(uv);
+		if ((c.x != 0.0 || c.y != 0.0) && abs(c.x) < 25.0) {
+			vec3 none = textureLod(layer_nearest, sea_uv, 0.0).rgb;
+			float land = smoothstep(-0.5 * c.z, 0.5 * c.z, c.x);
+			vec3 ground = col;
+			if (land > 0.0 && distance(textureLod(layer_nearest, uv, 0.0).rgb, none) < 0.02) {
+				vec2 px = 1.0 / vec2(textureSize(layer_nearest, 0));
+				for (int k = 0; k < 24; k++) {
+					float a = float(k % 8) * 0.785398;
+					vec3 t = textureLod(layer_nearest, uv + vec2(cos(a), sin(a)) * px * float(1 + k / 8), 0.0).rgb;
+					if (distance(t, none) >= 0.02) {
+						ground = t;
+						break;
+					}
+				}
+			}
+			col = mix(none, ground, land);
+		}
 	}
 	// A costa editada nos mapas que vêm de imagem (o Gleba não sabe dela). Onde a água mudou, a linha terra × água é a costa suavizada
 	// (a mesma do mapa político, não os pixels de 10 km); a água nova vai pela profundidade e a terra nova, no satélite, numa cor de terra
@@ -381,9 +531,16 @@ void fragment() {
 	if (mode != 4 && !flow_on) {
 		col = sea_ice(col, uv, h);
 	}
+	// A linha da costa dos mapas de dados: a mesma do político (no satélite não vai linha).
+	if ((mode == 0 || mode == 1 || mode == 3) && !flow_on) {
+		vec3 c = coast_sample(uv);
+		if (c.x != 0.0 || c.y != 0.0) {
+			col = mix(col, vec3(0.012, 0.015, 0.018), 0.85 * (1.0 - 0.6 * smoothstep(4.0, 25.0, c.z)) * (1.0 - smoothstep(0.45, 1.0, abs(c.x) / c.z)));
+		}
+	}
 	if (flow_on && mode == 0) {
 		// Cor de mapa, sem o sol: como a do político.
-		vec3 m = river_highlight(uv, sea_ice(flow_background(uv, h), uv, h), vec3(0.20, 0.45, 0.75));
+		vec3 m = river_highlight(uv_true, sea_ice(flow_background(uv, h), uv, h), vec3(0.20, 0.45, 0.75));
 		ALBEDO = vec3(0.0);
 		ROUGHNESS = 1.0;
 		EMISSION = pow(m, vec3(2.2));
@@ -391,19 +548,34 @@ void fragment() {
 		// Cor pronta, com a luz de mapa já dentro: vai na emissão, sem o sol (só um leve escurecer na borda do disco).
 		float r = terrain_river_at(uv);
 		vec3 m = mix(political_style(n, uv, h, FRAGCOORD.xy), vec3(0.478, 0.663, 0.714), smoothstep(0.12, 0.35, r));
-		m = river_highlight(uv, sea_ice(m, uv, h), vec3(0.05, 0.40, 0.90));
+		m = river_highlight(uv_true, sea_ice(m, uv, h), vec3(0.05, 0.40, 0.90));
 		ALBEDO = vec3(0.0);
 		ROUGHNESS = 1.0;
 		EMISSION = brush_preview(n, pow(m, vec3(2.2))) * mix(0.8, 1.0, clamp(dot(NORMAL, VIEW), 0.0, 1.0));
 	} else {
 		ALBEDO = col;
 		ALBEDO = river_paint(uv, ALBEDO);
-		ALBEDO = river_highlight(uv, ALBEDO, pow(vec3(0.05, 0.40, 0.90), vec3(2.2)));
+		ALBEDO = river_highlight(uv_true, ALBEDO, pow(vec3(0.05, 0.40, 0.90), vec3(2.2)));
 		ALBEDO = political_paint(uv, ALBEDO);
 		ALBEDO = brush_preview(n, ALBEDO);
 		NORMAL = relief_normal(n, uv, h, NORMAL, VIEW_MATRIX * MODEL_MATRIX);
 		if (mode == 2) {
 			NORMAL = bump(NORMAL, VERTEX, detail_m * relief * 1e-6);
 		}
+	}
+	if (show_mesh && piece > 0.5) {
+		// Os três lados de cada triângulo: coluna, linha e diagonal. Onde a malha fica miúda demais na tela, as linhas viram um véu leve.
+		vec3 side = vec3(mesh_cell, mesh_cell.x + mesh_cell.y);
+		vec3 width = max(fwidth(side), vec3(1e-6));
+		vec3 line = (1.0 - smoothstep(0.4, 1.2, abs(fract(side + 0.5) - 0.5) / width)) * (1.0 - 0.85 * smoothstep(0.12, 0.45, width));
+		float on = max(line.x, max(line.y, line.z));
+		// Laranja: 10 km (ou 5); amarelo: o dobro; verde: 4 vezes; preto: 8 vezes ou mais. O mar em azul.
+		float level = log(chunk_step * 4096.0 / float(textureSize(height_map, 0).x)) / log(2.0);
+		vec3 color = level < 0.5 ? vec3(1.0, 0.25, 0.02) : (level < 1.5 ? vec3(0.9, 0.65, 0.0) : (level < 2.5 ? vec3(0.05, 0.6, 0.1) : vec3(0.02)));
+		if (piece == 1.0) {
+			color = vec3(0.02, 0.05, 0.30);
+		}
+		ALBEDO = mix(ALBEDO, vec3(0.0), on);
+		EMISSION = mix(EMISSION, color, on);
 	}
 }

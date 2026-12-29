@@ -53,7 +53,7 @@ vec2 experimental_fine_detail(vec3 pos_m, float px_m) {
 			break;
 		}
 		float v = experimental_vnoise(pos_m / wl + float(o) * 17.31);
-		acc += fade * vec2(amp * v, v * wl * 0.08);
+		acc += fade * vec2(amp * v, v * wl * 0.03);
 		wl *= 0.5;
 		amp *= 0.7;
 	}
@@ -64,10 +64,10 @@ vec4 river_texel(int address) {
 	return texelFetch(satellite_river_atlas, ivec2(address % 1024, address / 1024), 0);
 }
 
-// Avalia cada trecho próximo separadamente. A união preserva curvas e confluências entre amostras e entre mosaicos.
+// `widen` multiplica a largura gravada. Avalia cada trecho próximo separadamente. A união preserva curvas e confluências entre amostras e entre mosaicos.
 // min_px = 0: o desenho do satélite (rio mais fino que um pixel some aos poucos). min_px > 0: a sobreposição "Rios em destaque": os rios largos para o
 // zoom saem com min_px pixels de tela, os finos com 1 pixel (mais transparentes de longe).
-float satellite_river(vec2 uv, float cos_lat, float pixel_km, float min_px) {
+float satellite_river(vec2 uv, float cos_lat, float pixel_km, float min_px, float widen) {
 	ivec2 cell = ivec2(int(fract(uv.x) * 1024.0), clamp(int(uv.y * 512.0), 0, 511));
 	ivec2 span = ivec2(texelFetch(satellite_river_atlas, cell, 0).rg);
 	vec2 km = vec2(TAU * cos_lat, PI) * (RADIUS * 0.001);
@@ -80,7 +80,7 @@ float satellite_river(vec2 uv, float cos_lat, float pixel_km, float min_px) {
 		vec2 delta = segment.zw * km;
 		float t = clamp(-dot(origin, delta) / max(dot(delta, delta), 1e-8), 0.0, 1.0);
 		float distance_km = length(origin + t * delta);
-		vec2 widths = river_texel(address + 1).rg;
+		vec2 widths = river_texel(address + 1).rg * widen;
 		float width_km = mix(widths.x, widths.y, t);
 		// Sobreposição: os rios largos para o zoom (largura acima de ~4-20% do pixel) levam o traço grosso; os finos ficam em 1 pixel e, de longe,
 		// mais transparentes. A passagem é contínua (a largura varia ao longo do rio): um corte seco picaria o traço em tracinhos.
@@ -107,8 +107,12 @@ vec3 river_highlight(vec2 uv, vec3 col, vec3 color) {
 	}
 	float px_km = max(fwidth(uv.y) * 20015.0, 0.0001);  // km por pixel de tela
 	float cos_lat = max(cos((0.5 - clamp(uv.y, 0.0, 1.0)) * PI), 0.02);
-	float river = smoothstep(0.1, 0.6, satellite_river(uv, cos_lat, px_km, 3.0));
-	return mix(col, color, river);
+	// Dentro de um lago a rede é só o caminho até a saída: ali pinta o lago, e o rio chega nele sem se picotar.
+	float river = smoothstep(0.1, 0.6, satellite_river(uv, cos_lat, px_km, 3.0, 1.0));
+	// A média de quatro pontos em volta arredonda os degraus do mapa de lagos.
+	vec3 shore = coast_sample(uv);
+	float lake = shore.x < 0.0 && shore.y > 0.0 ? 1.0 : 0.0;  // dentro do lago, pela mesma margem
+	return mix(col, color, max(river * (1.0 - lake), 0.3 * lake));
 }
 
 vec3 satellite_surface(vec4 texel, vec3 n, vec2 uv, float h, out float detail_m, out float wet) {
@@ -155,7 +159,7 @@ vec3 satellite_surface(vec4 texel, vec3 n, vec2 uv, float h, out float detail_m,
 	float river = 0.0;
 	if (satellite_rivers_on > 0.5 && solid > 0.0) {
 		float cos_lat = sqrt(max(0.0, 1.0 - n.y * n.y));
-		river = satellite_river(uv, cos_lat, max(px_m * 0.001, 0.0001), 0.0) * solid;
+		river = satellite_river(uv, cos_lat, max(px_m * 0.001, 0.0001), 0.0, 1.0) * solid;
 		color = mix(color, pow(vec3(0.093, 0.196, 0.211), vec3(2.2)), river);
 		detail_m *= 1.0 - river;
 	}

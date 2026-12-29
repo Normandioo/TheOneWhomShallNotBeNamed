@@ -14,6 +14,7 @@ signal rivers_highlight_changed(on: bool)
 signal sea_ice_changed(on: bool)
 signal cursor_info_changed(on: bool)
 signal relief_changed(exaggeration: float)  # 0 = desligado
+signal mesh_lines_changed(on: bool)
 signal legend_visibility_changed(on: bool)
 signal area_overlay_changed(level: String)  # "" = nenhuma
 signal country_names_changed(on: bool)
@@ -52,7 +53,7 @@ func _init() -> void:
 	names_check.button_pressed = true  # ligado por padrão (o Main começa com os nomes ligados)
 	rivers_check = _check("Rios em destaque", "Realça a rede de rios em azul por cima de qualquer mapa (de longe, só os grandes).", rivers_highlight_changed.emit)
 	var height := HSlider.new()
-	var relief := _check("Relevo em 3D", "A terra sobe de verdade no globo, exagerada. Shift + arrastar (ou o botão do meio) inclina (para cima e para baixo) e gira (para os lados) a vista; duplo clique no botão do meio volta o norte para cima.",
+	var relief := _check("Relevo em 3D", "A terra sobe de verdade no globo, exagerada. Arraste com o botão direito para girar e inclinar a vista em volta do ponto no centro da tela.",
 		func(on: bool) -> void:
 			height.visible = on
 			relief_changed.emit(height.value if on else 0.0))
@@ -65,6 +66,10 @@ func _init() -> void:
 		if relief.button_pressed:
 			relief_changed.emit(v))
 	_box.add_child(height)
+	var lines := _check("Mostrar a malha", "As linhas dos triângulos que formam o relevo em 3D. A cor mostra o detalhe de cada pedaço: laranja 10 km, amarelo 20 km, verde 40 km, preto 80 km. Azul: o mar.",
+		mesh_lines_changed.emit)
+	lines.visible = false
+	relief.toggled.connect(func(on: bool) -> void: lines.visible = on)
 	cursor_check = _check("Informações no cursor", "Um quadro ao lado do mouse com o que há no ponto do mapa.", cursor_info_changed.emit)
 	ice_check = _check("Gelo no mar", "O mar congelado no mês da data exibida (só planetas gerados com clima).", sea_ice_changed.emit)
 	ice_check.visible = EvronMaps.world != "" and FileAccess.file_exists(EvronMaps.directory() + "Gelo mensal.png")

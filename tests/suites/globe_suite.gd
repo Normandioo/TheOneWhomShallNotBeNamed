@@ -110,6 +110,9 @@ func run() -> void:
 		return fail("o canto da tela está fora do planeta: %s" % main.status_bar._cursor.text)
 	ok("cursor: lat/lon e altitude sob o mouse")
 
+	if not await test_camera() or not test_relief_bed() or not test_relief_chunks():
+		return
+
 	# De perto: a câmera chega a poucos km do chão sem atravessar o planeta.
 	main.set_layer(0)
 	cam.look_at_dir(EvronGeo.dir(10.0, 30.0), 1.01)
@@ -124,3 +127,147 @@ func _layer_index(menu: String) -> int:
 		if MapLayers.LAYERS[i]["menu"] == menu:
 			return i
 	return -1
+
+
+## O chão do centro acompanha o arraste; o botão direito gira em volta do ponto do centro, que não sai do lugar, com a cena seguindo
+## o mouse; a rosa volta ao norte; e a câmera desce até perto do chão sem entrar nele.
+func test_camera() -> bool:
+	var globe = main.globe
+	var cam = globe.camera
+	var center: Vector2 = tree.root.get_visible_rect().size / 2.0
+	var top := Vector3.ZERO  # o ponto mais alto: o caso mais difícil
+	for lat in range(-60, 61, 3):
+		for lon in range(-180, 180, 3):
+			var d := EvronGeo.dir(lat, lon)
+			if top == Vector3.ZERO or globe.height_at.call(d) > globe.height_at.call(top):
+				top = d
+	for index in [MOUSE_BUTTON_LEFT, MOUSE_BUTTON_MIDDLE]:
+		cam.look_at_dir(top, 1.3)
+		cam.handle_input(button(index, true, center))
+		cam.handle_input(motion(center + Vector2(40, 30), Vector2(40, 30)))
+		cam.advance(0.0)
+		cam.handle_input(button(index, false, center + Vector2(40, 30)))
+		var off: float = cam.cam.unproject_position(top * cam.radius).distance_to(center + Vector2(40, 30))
+		if off > 3.0:
+			fail("o chão do centro deveria acompanhar o arraste: ficou a %.1f px" % off)
+			return false
+	globe.set_relief(15.0)
+	cam.look_at_dir(top, 1.2)
+	var near: Vector3 = globe.pick(center + Vector2(0, 120))  # um ponto entre a câmera e o centro
+	var before: float = cam.lean()
+	cam.handle_input(button(MOUSE_BUTTON_RIGHT, true, center))
+	cam.handle_input(motion(center + Vector2(60, -40), Vector2(60, -40)))
+	cam.handle_input(button(MOUSE_BUTTON_RIGHT, false, center + Vector2(60, -40)))
+	cam.snap()
+	if cam.cam.unproject_position(top * cam._ground_at(top)).distance_to(center) > 2.0:
+		fail("girar a vista não deveria tirar o ponto do centro")
+		return false
+	if cam.cam.unproject_position(near * cam._ground_at(near)).x <= center.x + 5.0 or cam.lean() <= before:
+		fail("a cena deveria acompanhar o mouse: para a direita, o chão mais perto vai para a direita; para cima, a vista se deita")
+		return false
+	# Girada, o chão ainda acompanha o arraste, e o zoom não muda o ângulo.
+	cam.handle_input(button(MOUSE_BUTTON_LEFT, true, center))
+	cam.handle_input(motion(center + Vector2(30, 0), Vector2(30, 0)))
+	cam.handle_input(button(MOUSE_BUTTON_LEFT, false, center + Vector2(30, 0)))
+	cam.advance(0.0)
+	var moved: Vector2 = cam.cam.unproject_position(top * cam._ground_at(top)) - center
+	if moved.x < 20.0 or absf(moved.y) > 12.0:
+		fail("com a vista girada o arraste deveria seguir o mouse: %s" % moved)
+		return false
+	var angle: float = cam.lean()
+	cam.look_at_dir(top, 1.0)
+	if not is_equal_approx(cam.lean(), angle) or globe.camera_altitude_km() > 20.0:
+		fail("aproximar deveria manter o ângulo e chegar perto do chão: %.0f km" % globe.camera_altitude_km())
+		return false
+	# A rosa dos ventos: a letra põe aquele lado em cima, o centro volta ao norte.
+	var rose = main.compass
+	rose._gui_input(button(MOUSE_BUTTON_LEFT, true, rose.size / 2.0 + rose._place(PI / 2.0, rose.RING)))
+	cam.snap()
+	if absf(wrapf(cam.heading + PI / 2.0, -PI, PI)) > 0.01:
+		fail("clicar no L deveria pôr o leste em cima")
+		return false
+	rose._gui_input(button(MOUSE_BUTTON_LEFT, true, rose.size / 2.0))
+	cam.snap()
+	if cam.heading != 0.0 or cam.lean() != 0.0:
+		fail("o centro da rosa deveria voltar ao norte, olhando de cima")
+		return false
+	cam.tilt_to = cam.FLATTEST
+	for i in 200:  # rente ao chão, andando em volta do pico: nunca dentro da terra
+		cam.look_at_dir(top.rotated(top.cross(Vector3.UP).normalized(), i * 0.0005).rotated(top, i * 0.4), 1.0)
+		var at: Vector3 = cam.cam.global_position
+		if at.length() <= cam.radius * globe._lift(at):
+			fail("a câmera entrou no chão")
+			return false
+	globe.set_relief(0.0)
+	ok("câmera: o chão acompanha o arraste, a vista gira em volta do centro e não entra na serra")
+	return true
+
+
+## Relevo 3D: um rio desenhado por cima de um morro. O chão sob ele tem de só descer, e o resto fica como está.
+func test_relief_bed() -> bool:
+	const CELLS := 1024 * 512
+	var heights := Image.create(64, 32, false, Image.FORMAT_RF)
+	for y in 32:
+		for x in 64:
+			heights.set_pixel(x, y, Color(500.0 - 10.0 * absf(x - 20) if x < 30 else -100.0, 0, 0))  # o pico em x = 20; mar de x = 30 em diante
+	var water := Image.create(64, 32, false, Image.FORMAT_RGB8)
+	var atlas := PackedFloat32Array()
+	atlas.resize(4 * CELLS)
+	for x in range(10, 30):
+		atlas.append_array([(x + 0.5) / 64.0, 16.5 / 32.0, 1.0 / 64.0, 0.0, 1.0, 1.0, 0.0, 0.0])
+	var file := PackedByteArray()
+	file.resize(8)
+	file.append_array(atlas.to_byte_array())
+	var bed = load("res://scripts/view/ReliefBed.cs").new()
+	bed.Build(heights, file, water)
+	var last := INF
+	for x in range(10, 30):
+		var ground: float = heights.get_pixel(x, 16).r + bed.At(x, 16)
+		if ground > last + 0.01:
+			fail("o chão sob o rio sobe em x = %d: %.1f m depois de %.1f m" % [x, ground, last])
+			return false
+		last = ground
+	if absf(bed.At(20, 4)) > 0.01:
+		fail("o relevo longe do rio não deveria mudar")
+		return false
+	if heights.get_pixel(29, 4).r + bed.At(29, 4) > 40.01 or absf(bed.At(28, 4)) > 0.01:
+		fail("só a terra encostada no mar deveria descer até quase o nível dele")
+		return false
+	ok("o chão sob os rios só desce no relevo 3D e a terra na beira do mar fica baixa")
+	return true
+
+
+## Os pedaços do relevo 3D: cobrem o planeta uma vez só, e a serra fica mais fina que o mar.
+func test_relief_chunks() -> bool:
+	var heights := Image.create(1024, 512, false, Image.FORMAT_RF)
+	heights.fill(Color(-100.0, 0, 0))
+	for y in range(200, 300):
+		for x in range(500, 600):
+			heights.set_pixel(x, y, Color(3000.0 if (x / 3 + y / 3) % 2 == 0 else 100.0, 0, 0))
+	var chunks = load("res://scripts/view/ReliefChunks.cs").new()
+	chunks.Setup(ShaderMaterial.new(), 6.371, PackedByteArray(), null)
+	chunks.SetHeights(heights)
+	var chosen: Array = chunks.ChooseAll(Vector3(0, 0, 7.0), 15.0)
+	chunks.free()
+	var seen := {}
+	var finest_land := 99
+	var coarsest := 0
+	for v: Vector3 in chosen:
+		var c := Vector3i(v)
+		for j in range(c.y / 16, c.y / 16 + c.z):
+			for i in range(c.x / 16, c.x / 16 + c.z):
+				if seen.has(Vector2i(i, j)):
+					fail("dois pedaços do relevo cobrem o mesmo lugar")
+					return false
+				seen[Vector2i(i, j)] = true
+		if c.x >= 500 and c.x < 600 and c.y >= 200 and c.y < 300:
+			finest_land = mini(finest_land, c.z)
+		coarsest = maxi(coarsest, c.z)
+	if seen.size() != 64 * 32:
+		fail("os pedaços do relevo deixam buraco: %d de %d" % [seen.size(), 64 * 32])
+		return false
+	if finest_land != 1 or coarsest != 2:
+		fail("a serra devia ficar fina (passo %d) e o mar grosso (passo %d)" % [finest_land, coarsest])
+		return false
+	ok("o relevo 3D cobre o planeta uma vez, com a serra mais fina que o mar")
+	return true

@@ -63,6 +63,7 @@ const RulesController = preload("res://scripts/app/rules_controller.gd")
 const TypesController = preload("res://scripts/app/types_controller.gd")
 const WorldFiles = preload("res://scripts/app/world_files.gd")
 const ToolPanel = preload("res://scripts/ui/tool_panel.gd")
+const CompassRose = preload("res://scripts/ui/compass_rose.gd")
 const CursorInfo = preload("res://scripts/ui/cursor_info.gd")
 const TimeBar = preload("res://scripts/ui/time_bar.gd")
 const TopHud = preload("res://scripts/ui/top_hud.gd")
@@ -96,6 +97,7 @@ var rec_legend: RecLegend      # a legenda do modo de mapa Rec, acima dos modos
 var diplomacy_legend: DiplomacyLegend  # a do mapa por relação, no mesmo lugar (os dois modos não ficam ligados juntos)
 var status_bar: StatusBar
 var cursor_info := CursorInfo.new()
+var compass: CompassRose
 var _dock := {}  # os painéis que o _layout() posiciona: search, sheet, presence
 var _help: AcceptDialog
 var legend: LegendPanel
@@ -204,6 +206,9 @@ func _ready() -> void:
 	diplomacy_legend = DiplomacyLegend.new()
 	hud.add_child(diplomacy_legend)
 	diplomacy_legend.minimum_size_changed.connect(func() -> void: _layout.call_deferred())  # outro país, outras linhas: a altura muda
+	compass = CompassRose.new(globe)
+	hud.add_child(compass)
+	hud.move_child(compass, 0)  # embaixo das janelas
 	status_bar = StatusBar.new()
 	hud.add_child(status_bar)
 	legend = LegendPanel.new()
@@ -248,6 +253,7 @@ func _ready() -> void:
 	domains.registry.WorldBase = EvronMaps.world_id
 	domains.bind_commands(commands)
 	_terrain_loaded = domains.usable and domains.registry.LoadTerrain(terrain)
+	material.heights_changed.connect(globe.set_heights)
 	material.set_height(terrain.HeightImage())
 	material.set_rivers(terrain.RiversImage())
 	terrain.Dirty = false
@@ -278,6 +284,7 @@ func _ready() -> void:
 		PlanetWriter.start_satellite(folder)  # o programa fechou no meio da última vez
 	globe.height_at = func(n: Vector3) -> float: return terrain.HeightAt(n)
 	presence_panel.relief_changed.connect(globe.set_relief)
+	presence_panel.mesh_lines_changed.connect(globe.set_mesh_lines)
 	presence_panel.cursor_check.set_pressed_no_signal(settings.value("cursor_info"))
 	presence_panel.cursor_info_changed.connect(func(on: bool) -> void:
 		settings.set_value("cursor_info", on)
@@ -733,7 +740,7 @@ func _unhandled_input(e: InputEvent) -> void:
 		if e.keycode == KEY_Y or (e.keycode == KEY_Z and e.shift_pressed):
 			redo()
 			return
-	# No modo pintar território, o botão esquerdo pinta (a câmera só gira com o direito), como no pincel de terreno.
+	# No modo pintar território, o botão esquerdo pinta (o do meio move o globo), como no pincel de terreno.
 	if territories.painting_territory:
 		if e is InputEventMouseButton and e.button_index == MOUSE_BUTTON_LEFT:
 			if e.pressed and not refuse_map_edit():
@@ -751,7 +758,7 @@ func _unhandled_input(e: InputEvent) -> void:
 			territories.territory_drag(globe.pick(e.position))
 		globe.handle_input(e)
 		return
-	# Com um pincel ativo, o botão esquerdo pinta (a câmera só gira com o direito).
+	# Com um pincel ativo, o botão esquerdo pinta (o do meio move o globo).
 	if tool != ToolPanel.NAVIGATE and e is InputEventMouseButton and e.button_index == MOUSE_BUTTON_LEFT:
 		var n := globe.pick(e.position)
 		if e.pressed and n != Vector3.ZERO and not refuse_map_edit():
@@ -790,6 +797,7 @@ func _layout() -> void:
 	var top := top_hud.size.y + 4.0
 
 	windows.arrange(Rect2(0, top, width, bottom - top), [block.get_rect()])
+	compass.position = Vector2(width - compass.size.x - 8.0, block.position.y + block.size.y + 8.0)
 	var left: float = windows.left_edge(bottom - legend.size.y - 12.0, bottom)
 
 	# Ferramentas embaixo ao centro; pintando território, a barra dele toma o lugar.

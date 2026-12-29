@@ -88,7 +88,7 @@ static func of(key: String, m) -> Array:
 static func _basic(m) -> Array:
 	var top = m.top_hud
 	return [
-		step("Girar o globo", "Arraste com o mouse para girar o globo. Use a roda para aproximar e afastar.", [],
+		step("Girar o globo", "Arraste com o botão esquerdo para mover o globo e com o direito para mudar o ângulo da vista. Use a roda para aproximar e afastar.", [],
 			"arraste o globo ou use a roda agora.", func(): return [snappedf(m.globe.camera.yaw, 0.05), snappedf(m.globe.camera.target_dist, 0.05)]),
 		step("Escolha um país", "Clique num território no mapa: a ficha dele abre, para ver e mudar. Fechar a ficha tira a seleção.", [],
 			"clique num país.", func(): return m.domains.current()),
@@ -374,7 +374,7 @@ static func _brush(m) -> Array:
 	var painted = func(): return [m.territories.territory.Version if m.territories.territory != null else 0, m.territories.painting_territory]
 	return [
 		step("A barra do pincel", "Ela aparece enquanto você pinta. O nome à esquerda diz o que está sendo pintado.", [these([bar])],
-			"arraste no globo com o botão esquerdo (o direito gira).", painted, {"tip": "Ctrl+Z desfaz o que você experimentar."}),
+			"arraste no globo com o botão esquerdo (o do meio move o globo).", painted, {"tip": "Ctrl+Z desfaz o que você experimentar."}),
 		step("Os modos", "Pincel: arraste para pintar.\nBalde: preenche uma área cercada.\nBorracha: apaga só o território deste.\nConta-gotas: passa a pintar o território clicado.\nFronteira: o lápis. Um traço que começa e termina na borda vira a borda; um contorno fechado em terra livre vira território.",
 			[these(bar._buttons.values())], "troque de modo.", func(): return m.territories.territory_mode),
 		step("Tamanho e costa", "O controle muda o raio do pincel. Só em terra faz a costa do território seguir a costa do mapa. Não invadir (ligado) para o pincel na fronteira dos outros; desligue para tomar território deles.", [these([bar._brush_controls]), these([bar])],
@@ -389,7 +389,7 @@ static func _brush(m) -> Array:
 static func _relief(m) -> Array:
 	var tools = m.tool_panel
 	return [
-		step("Esculpir o relevo", "Com um pincel de relevo ativo, o botão esquerdo esculpe e o direito gira o globo.", [these([tools.edit_bar])],
+		step("Esculpir o relevo", "Com um pincel de relevo ativo, o botão esquerdo esculpe, o do meio move o globo e o direito muda o ângulo.", [these([tools.edit_bar])],
 			"arraste sobre a terra.", func(): return m.commands.can_undo()),
 		step("Os pincéis", "Elevar e Rebaixar mudam a altura. Nivelar leva à altura de onde você começou; Suavizar tira asperezas. Montanhas, Erosão e Vales criam formas.",
 			[these(tools._buttons.slice(0, 7))], "escolha outro pincel.", func(): return m.tool),

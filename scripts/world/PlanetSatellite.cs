@@ -14,7 +14,7 @@ namespace Evron;
 
 /// O satélite de um planeta gerado: natural.png (8192x4096), rivers_8192x4096.rgh e rivers_width.png na pasta do mundo,
 /// a partir dos mapas que o gerador gravou. São as contas de tools/build_natural.py e build_rivers.py (que continuam
-/// sendo os do Evron), com o mesmo ruído e a mesma paleta, pixel a pixel em todos os núcleos. O que só existe no Evron
+/// sendo os do Evron), com o mesmo ruído e quase a mesma paleta (terra mais clara, neve em manchas, lagos e margens mais sóbrios), pixel a pixel em todos os núcleos. O que só existe no Evron
 /// (Satelite.png, bacias endorreicas, o remendo de costa) não entra. A explicação das regras está nos scripts.
 /// Roda numa thread própria; quem chama acompanha por Done e Ok.
 [GlobalClass]
@@ -98,8 +98,12 @@ public partial class PlanetSatellite : RefCounted
     private static int Key(byte[] rgb, int i) => rgb[3 * i] << 16 | rgb[3 * i + 1] << 8 | rgb[3 * i + 2];
     private static int Key(int r, int g, int b) => r << 16 | g << 8 | b;
 
+    /// Recolhe os temporários que já morreram. Sem isso o .NET os acumula em PC com memória de sobra e o pico passa de 6 GB.
+    private static void Trim() => GC.Collect(GC.MaxGeneration, GCCollectionMode.Forced, true);
+
     private float[] Plane(Func<int, float> value)
     {
+        Trim();
         var plane = new float[SW * SH];
         Parallel.For(0, SH, _cores, y =>
         {
@@ -158,23 +162,26 @@ public partial class PlanetSatellite : RefCounted
     // --- filtros (longitude dá a volta, latitude não) -----------------------------------------------------------------
 
     /// Média móvel 2x (quase gaussiana) de raio r.
+    private float[] _across;  // o rascunho do Blur, o mesmo em todas as chamadas (uma de cada vez)
+
     private float[] Blur(float[] source, int r)
     {
-        var a = source;
+        Trim();
+        var across = _across ??= new float[SW * SH];
+        var down = new float[SW * SH];
+        var from = source;
         for (int pass = 0; pass < 2; pass++)
         {
-            var across = new float[SW * SH];
-            var from = a;
+            var input = from;
             Parallel.For(0, SH, _cores, y =>
             {
                 for (int x = 0; x < SW; x++)
                 {
                     float sum = 0f;
-                    for (int k = -r; k <= r; k++) sum += from[y * SW + ((x - k + SW) % SW)];
+                    for (int k = -r; k <= r; k++) sum += input[y * SW + ((x - k + SW) % SW)];
                     across[y * SW + x] = sum / (2 * r + 1);
                 }
             });
-            var down = new float[SW * SH];
             Parallel.For(0, SH, _cores, y =>
             {
                 for (int x = 0; x < SW; x++)
@@ -184,9 +191,9 @@ public partial class PlanetSatellite : RefCounted
                     down[y * SW + x] = sum / (2 * r + 1);
                 }
             });
-            a = down;
+            from = down;
         }
-        return a;
+        return down;
     }
 
     /// Estende `a` (válido só onde há terra) para o mar, por pirâmide de médias ponderadas (push-pull).
@@ -418,6 +425,7 @@ public partial class PlanetSatellite : RefCounted
         f.Humidity = Ramp("Umidade Média.png", Viridis);
         f.TMean = Plane(i => (jan[i] + jul[i]) / 2);
         f.TMax = Plane(i => MathF.Max(jan[i], jul[i]));
+        jan = jul = rainJan = rainJul = null;
 
         // Vegetação: R arbustos, G gramíneas, B árvores; o resto é chão nu.
         var veg = Rgb("Vegetação.png");
@@ -428,6 +436,7 @@ public partial class PlanetSatellite : RefCounted
         f.Shrub = Plane(i => shrub[i] * fit[i]);
         f.Grass = Plane(i => grass[i] * fit[i]);
         f.Tree = Plane(i => tree[i] * fit[i]);
+        shrub = grass = tree = fit = null;
 
         var group = new Dictionary<int, int>();
         for (int k = 0; k < Groups.Length; k += 2) group[Groups[k]] = Groups[k + 1];
@@ -435,6 +444,7 @@ public partial class PlanetSatellite : RefCounted
         for (int i = 0; i < kind.Length; i++) kind[i] = group.TryGetValue(Key(biome, i), out int g) ? g : -1;
         f.Biomes = new float[GroupCount][];
         for (int n = 0; n < GroupCount; n++) f.Biomes[n] = Blur(Plane(i => kind[i] == n ? 1f : 0f), 3);
+        kind = null;
 
         var texture = Rgb("Soil Texture.png");
         float[] Grain(int c) => Blur(Plane(i => texture[3 * i + c] / MathF.Max(texture[3 * i] + texture[3 * i + 1] + texture[3 * i + 2], 1)), 2);
@@ -458,6 +468,7 @@ public partial class PlanetSatellite : RefCounted
             rocks[2][i] = (lum + 0.35f * (b - lum)) * gain;
         });
         (f.RockR, f.RockG, f.RockB) = (Blur(rocks[0], 2), Blur(rocks[1], 2), Blur(rocks[2], 2));
+        Array.Clear(rocks);
 
         // Declividade: o mar conta como 0 m, senão o degrau da costa vira "encosta".
         var z = Heights();
@@ -477,11 +488,12 @@ public partial class PlanetSatellite : RefCounted
         var erupting = Blur(Plane(i => Key(volcanoes, i) is int k && (k == Key(0, 250, 50) || k == Key(255, 255, 255)
             || k == Key(250, 0, 0) || k == Key(250, 150, 0)) ? 1f : 0f), 2);
         f.Volcano = Plane(i => erupting[i] * 3);
+        erupting = null;
         var provinces = Rgb("Provincias geologicas.png");
         f.Lip = Blur(Plane(i => Key(provinces, i) == Key(153, 102, 153) ? 1f : 0f), 2);
         // Sem bacias fechadas a halita é só rocha enterrada: clareia o chão, não vira salina branca.
         f.Playa = Plane(i => Key(bed, i) == Key(255, 235, 235) ? 0.2f : 0f);
-        f.LandIce = Plane(i => Key(koppen, i) == Key(104, 104, 104) || Key(biome, i) == Key(236, 236, 236) ? 1f : 0f);
+        f.LandIce = Blur(Plane(i => Key(koppen, i) == Key(104, 104, 104) || Key(biome, i) == Key(236, 236, 236) ? 1f : 0f), 2);  // sem o serrilhado da grade de 10 km
 
         var flow = Ramp("Waterflow.png", Viridis);
         for (int i = 0; i < flow.Length; i++) flow[i] *= ground[i];
@@ -507,12 +519,18 @@ public partial class PlanetSatellite : RefCounted
         f.River = Blur(river, 1);
 
         // Os dados da terra entram no mar: a amostragem na costa não traz valores do mar.
+        z = null;
+        arid = dry = bank = null;
+        _across = null;
+        Trim();
         var onLand = new[] { f.Shrub, f.Grass, f.Tree, f.Sand, f.Silt, f.Clay, f.Depth, f.Rich, f.RockR, f.RockG, f.RockB,
             f.Slope, f.Orogeny, f.Volcano, f.Lip, f.Playa, f.LandIce, f.Valley, f.Riparian };
-        Parallel.For(0, onLand.Length + GroupCount, _cores, k =>
+        var few = new ParallelOptions { CancellationToken = _cancel.Token, MaxDegreeOfParallelism = Math.Min(4, _cores.MaxDegreeOfParallelism) };
+        Parallel.For(0, onLand.Length + GroupCount, few, k =>
         {
             var plane = k < onLand.Length ? onLand[k] : f.Biomes[k - onLand.Length];
             Fill(plane, ground).CopyTo(plane, 0);
+            Trim();
         });
         return f;
     }
@@ -559,11 +577,11 @@ public partial class PlanetSatellite : RefCounted
         new(0.24f, 0.28f, 0.14f), new(0.15f, 0.23f, 0.11f),
     };
     private static readonly Tone DryCanopy = new(0.30f, 0.31f, 0.15f), ShrubWet = new(0.26f, 0.32f, 0.16f),
-        ShrubDry = new(0.46f, 0.41f, 0.28f), GrassWet = new(0.30f, 0.42f, 0.15f), GrassDry = new(0.67f, 0.60f, 0.38f),
+        ShrubDry = new(0.46f, 0.41f, 0.28f), GrassWet = new(0.29f, 0.37f, 0.18f), GrassDry = new(0.64f, 0.56f, 0.39f),
         GrassTundra = new(0.43f, 0.42f, 0.31f), Sandy = new(0.86f, 0.75f, 0.55f), Silty = new(0.67f, 0.59f, 0.47f),
         Clayey = new(0.58f, 0.40f, 0.28f), Lava = new(0.12f, 0.11f, 0.11f), Salt = new(0.90f, 0.88f, 0.83f),
-        Snow = new(0.93f, 0.95f, 0.98f), PackIce = new(0.86f, 0.89f, 0.93f), Riverside = new(0.20f, 0.34f, 0.12f),
-        LakeFresh = new(0.07f, 0.19f, 0.25f), LakeSalt = new(0.33f, 0.52f, 0.50f), Young = new(0.10f, 0.18f, 0.26f);
+        Snow = new(0.93f, 0.95f, 0.98f), PackIce = new(0.86f, 0.89f, 0.93f), Riverside = new(0.23f, 0.29f, 0.15f),
+        LakeFresh = new(0.07f, 0.15f, 0.20f), LakeSalt = new(0.19f, 0.31f, 0.33f), Young = new(0.10f, 0.18f, 0.26f);
 
     private void Picture()
     {
@@ -590,21 +608,28 @@ public partial class PlanetSatellite : RefCounted
                 for (int k = 0; k < GroupCount; k++) biome[k] /= MathF.Max(total, 1e-6f);
 
                 static float Patchy(float v, float n) => Unit(v + n * v * (1 - v) * 2.2f);
-                float trees = Patchy(at[f.Tree], 0.55f * mid + 0.30f * fine);
-                float grass = Patchy(at[f.Grass], 0.40f * mid2 + 0.25f * fine);
-                float shrub = Patchy(at[f.Shrub], 0.40f * mid2 - 0.25f * fine);
+                float trees = Patchy(at[f.Tree], 0.20f * mid + 0.30f * fine);
+                float grass = Patchy(at[f.Grass], 0.20f * mid2 + 0.25f * fine);
+                float shrub = Patchy(at[f.Shrub], 0.20f * mid2 - 0.25f * fine);
+
+                float rain = at[f.Rain], mean = at[f.TMean], warmest = at[f.TMax];
+                float wet = Unit(0.8f * Unit((rain - 30) / 90) + 0.2f * at[f.Humidity]);
+                // Onde chove, a falha na mata é mata baixa, não chão nu: a terra só aparece onde a encosta ou o solo raso pedem (abaixo).
+                // "Chove" é em relação ao calor: o limite de aridez de Köppen, 20 T + 140 mm por ano.
+                float moist = Smooth(0.8f, 2f, rain * 12 / MathF.Max(20 * mean + 140, 60));
+                float gap = MathF.Max(1 - trees - grass - shrub, 0f) * moist * Unit((warmest - 6) / 8);
+                trees += 0.7f * gap;
+                shrub += 0.3f * gap;
 
                 float thin = 1 - at[f.Depth];
                 float expo = Unit((at[f.Slope] - 0.8f) / 3.0f) * 0.85f + thin * thin * 0.35f + at[f.Orogeny] * 0.15f;
-                expo = Math.Clamp(expo + 0.18f * mid + 0.10f * fine, 0f, 0.95f);
+                expo = Math.Clamp(expo + (0.18f * mid + 0.10f * fine) * Unit(expo * 3), 0f, 0.95f);
                 float keep = 1 - 0.75f * expo;
                 trees *= keep; grass *= keep; shrub *= keep;
                 float fit = MathF.Min(1f, 1f / MathF.Max(trees + grass + shrub, 1e-6f));
                 trees *= fit; grass *= fit; shrub *= fit;
                 float bare = 1 - trees - grass - shrub;
 
-                float rain = at[f.Rain], mean = at[f.TMean], warmest = at[f.TMax];
-                float wet = Unit(0.8f * Unit((rain - 30) / 90) + 0.2f * at[f.Humidity]);
                 float drySeason = Unit((40 - at[f.RainMin]) / 30);
                 float hot = Unit((mean - 12) / 12), cold = Unit((4 - mean) / 10), arid = Unit((40 - rain) / 25);
 
@@ -627,15 +652,16 @@ public partial class PlanetSatellite : RefCounted
                 var rgb = canopy * trees + bush * shrub + meadow * grass + soil.To(rock, expo) * bare;
                 grey = rgb.Grey;
                 var g3 = new Tone(grey, grey, grey);
-                rgb = g3.To(rgb, 1.2f) * 0.72f;  // saturação e escurecimento calibrados (LAND_SATURATE, LAND_DARKEN)
+                rgb = g3.To(rgb, 1.05f) * 0.80f;  // menos saturada e mais clara que a do Evron (LAND_SATURATE, LAND_DARKEN): de longe a terra virava lama
                 rgb = rgb.To(Lava, Unit(at[f.Volcano]) * (0.35f + 0.25f * mid));
                 rgb = rgb.To(Salt, Unit(at[f.Playa] * (0.75f + 0.35f * mid + 0.2f * fine)));
                 rgb *= 1 - 0.04f * at[f.Valley];
-                rgb = rgb.To(Riverside, Unit(at[f.Riparian] * (1 - wet) * 0.7f));
+                rgb = rgb.To(Riverside, Unit(at[f.Riparian] * (1 - wet) * (0.42f + 0.30f * mid + 0.15f * fine)));
                 rgb *= 1 + 0.05f * fine + 0.035f * mid + 0.03f * low;
 
-                float perm = Unit((1.0f - warmest) / 5 + 0.25f * mid + 0.10f * fine) * (1 - 0.35f * expo);
-                float snow = Unit(MathF.Max(Smooth(0.2f, 0.8f, at[f.LandIce] + 0.25f * mid), perm));
+                // A neve começa em manchas, nos lados menos íngremes, e só depois cobre tudo.
+                float perm = Smooth(0f, 1f, Unit((1.5f - warmest) / 7 + 0.38f * mid + 0.24f * fine - 0.35f * expo));
+                float snow = Unit(MathF.Max(Smooth(0.25f, 0.75f, at[f.LandIce] + 0.30f * mid + 0.22f * fine), perm));
                 rgb = rgb.To(Snow * (1 - 0.04f * fine), snow);
 
                 // Gelo marinho em placas: borda nova e fina (cinza-azulada), dentro velho e grosso.
@@ -970,7 +996,7 @@ public partial class PlanetSatellite : RefCounted
             }
         });
         string vectors = Path.Combine(_dir, "rivers_8192x4096.rgh");
-        File.WriteAllBytes(vectors + ".tmp", MemoryMarshal.AsBytes(off.AsSpan()).ToArray());
+        using (var file = File.Create(vectors + ".tmp")) file.Write(MemoryMarshal.AsBytes(off.AsSpan()));  // sem uma segunda cópia na memória
         File.Move(vectors + ".tmp", vectors, true);
         Write("rivers_width.png", path => SavePng(path, width, W, H, 1));
     }

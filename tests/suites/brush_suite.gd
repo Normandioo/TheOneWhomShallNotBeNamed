@@ -1,6 +1,6 @@
 extends "res://tests/test_suite.gd"
 ## O pincel na tela, pelo caminho de verdade (eventos de mouse e teclado): pintar uma montanha arrastando o mouse,
-## ver o círculo de prévia, Ctrl+Z e Ctrl+Y, e o botão direito ainda girando a câmera. Capturas de antes e depois.
+## ver o círculo de prévia, Ctrl+Z e Ctrl+Y, e o botão do meio ainda girando a câmera. Capturas de antes e depois.
 
 const EvronGeo = preload("res://scripts/data/evron_geo.gd")
 const MapLayers = preload("res://scripts/ui/map_layers.gd")
@@ -63,13 +63,13 @@ func run() -> void:
 	await send(ctrl_z)
 	ok("Ctrl+Z desfaz e Ctrl+Y refaz")
 
-	# O botão direito continua girando a câmera.
-	await send(button(MOUSE_BUTTON_RIGHT, true, CENTER))
+	# O botão do meio continua girando a câmera.
+	await send(button(MOUSE_BUTTON_MIDDLE, true, CENTER))
 	await send(motion(CENTER + Vector2(60, 0), Vector2(60, 0)))
-	await send(button(MOUSE_BUTTON_RIGHT, false, CENTER + Vector2(60, 0)))
+	await send(button(MOUSE_BUTTON_MIDDLE, false, CENTER + Vector2(60, 0)))
 	if cam.yaw == yaw0:
-		return fail("arrastar com o direito deveria girar a câmera")
-	ok("botão direito gira a câmera com o pincel ativo")
+		return fail("arrastar com o do meio deveria girar a câmera")
+	ok("botão do meio gira a câmera com o pincel ativo")
 
 	# Voltar a navegar esconde o círculo.
 	main.set_tool(-1)

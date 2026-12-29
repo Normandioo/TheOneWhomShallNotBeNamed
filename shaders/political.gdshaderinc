@@ -33,23 +33,82 @@ float wall_cross(vec2 a, vec2 b) {
 	return a.x * b.y - a.y * b.x;
 }
 
-// A costa em uv: x = distância com sinal (km), y = lago, z = km por pixel de tela. A mistura dos 4 pontos é feita aqui: a da placa de vídeo anda em
-// 256 passos por ponto, e no zoom máximo (milhares de pixels de tela por ponto) a costa virava degraus e a linha, tracinhos.
+// Ruído de valor 3D com hash inteiro (o mesmo de tools/build_natural.py): sem padrão repetido em escala de planeta.
+float hash3(ivec3 i) {
+	uvec3 u = uvec3(i);
+	uint h = (u.x * 0x8DA6B343u) ^ (u.y * 0xD8163841u) ^ (u.z * 0xCB1AB31Fu);
+	h ^= h >> 15u; h *= 0x2C1B3C6Du; h ^= h >> 12u; h *= 0x297A2D39u; h ^= h >> 15u;
+	return float(h) * (1.0 / 4294967295.0);
+}
+
+float vnoise(vec3 p) {
+	vec3 i = floor(p);
+	vec3 f = p - i;
+	vec3 u = f * f * (3.0 - 2.0 * f);
+	ivec3 c = ivec3(i);
+	float x00 = mix(hash3(c), hash3(c + ivec3(1, 0, 0)), u.x);
+	float x10 = mix(hash3(c + ivec3(0, 1, 0)), hash3(c + ivec3(1, 1, 0)), u.x);
+	float x01 = mix(hash3(c + ivec3(0, 0, 1)), hash3(c + ivec3(1, 0, 1)), u.x);
+	float x11 = mix(hash3(c + ivec3(0, 1, 1)), hash3(c + ivec3(1, 1, 1)), u.x);
+	return mix(mix(x00, x10, u.y), mix(x01, x11, u.y), u.z) * 2.0 - 1.0;
+}
+
+// O recorte da costa: quanto (km, leste e sul) a leitura se desloca ali. Quebra as retas e os arcos da grade em pontas e enseadas.
+// Fica abaixo de meio ponto da grade, para cada ponto continuar do seu lado; some de longe, para não cintilar.
+vec2 coast_warp(vec2 uv, float km_px) {
+	float lat = PI * (0.5 - uv.y), lon = TAU * uv.x;
+	vec3 pos = vec3(cos(lat) * cos(lon), sin(lat), cos(lat) * sin(lon)) * 6371.0;
+	vec2 off = vec2(0.0);
+	float wl = 16.0;
+	for (int o = 0; o < 4; o++) {
+		float fade = clamp(wl / (4.0 * km_px) - 1.0, 0.0, 1.0);
+		off += fade * 0.17 * wl * vec2(vnoise(pos / wl + 31.7), vnoise(pos / wl + 71.3));
+		wl *= 0.45;
+	}
+	return off;
+}
+
+// Um ponto da grade: x = 1 em terra, 0 na água (mar abaixo de 0, ou lago), y = lago, z = a distância do campo, sem sinal.
+vec3 coast_point(ivec2 k, ivec2 size) {
+	k = ivec2((k.x + size.x) % size.x, clamp(k.y, 0, size.y - 1));
+	vec2 field = texelFetch(coast_map, k, 0).rg;
+	return vec3(texelFetch(height_map, k, 0).r >= 0.0 && field.g < 0.5 ? 1.0 : 0.0, field.g, abs(field.r));
+}
+
+// A costa em uv: x = distância com sinal (km), y = lago, z = km por pixel de tela. A linha passa a meio caminho entre um ponto de terra e um
+// de água (a mistura dos 4 pontos em volta): cada ponto da grade continua do seu lado, então ilhas e recortes de um ponto não somem, e as
+// escadas viram diagonais. Longe da borda, a distância é a do campo (coast_map), que só serve aos halos.
 vec3 coast_sample(vec2 uv) {
 	ivec2 size = textureSize(coast_map, 0);
 	vec2 p = vec2(uv.x * float(size.x), clamp(uv.y, 0.0, 1.0) * float(size.y)) - 0.5;
 	ivec2 i = ivec2(floor(p));
 	vec2 f = p - floor(p);
-	int x0 = (i.x + size.x) % size.x, x1 = (i.x + 1) % size.x, y0 = clamp(i.y, 0, size.y - 1), y1 = clamp(i.y + 1, 0, size.y - 1);
-	vec2 a = texelFetch(coast_map, ivec2(x0, y0), 0).rg, b = texelFetch(coast_map, ivec2(x1, y0), 0).rg;
-	vec2 c = texelFetch(coast_map, ivec2(x0, y1), 0).rg, d = texelFetch(coast_map, ivec2(x1, y1), 0).rg;
-	vec2 v = mix(mix(a, b, f.x), mix(c, d, f.x), f.y);
-	// Quanto a distância muda de um pixel de tela para o outro: pela inclinação do campo, não pela diferença entre valores (fwidth).
-	vec2 g = vec2(mix(b.r - a.r, d.r - c.r, f.y), mix(c.r - a.r, d.r - b.r, f.x));
+	vec2 v = texelFetch(coast_map, ivec2((int(floor(p.x + 0.5)) + size.x) % size.x, clamp(int(floor(p.y + 0.5)), 0, size.y - 1)), 0).rg;
+	float lat = PI * (0.5 - uv.y);
+	vec2 km = vec2(TAU * max(cos(lat), 0.01), PI) * 6371.0 / vec2(size);  // o tamanho do ponto aqui
 	vec2 sx = dFdx(uv), sy = dFdy(uv);
 	sx.x = fract(sx.x + 0.5) - 0.5;  // o u salta na longitude 180°
 	sy.x = fract(sy.x + 0.5) - 0.5;
-	return vec3(v, max(abs(dot(g, sx * vec2(size))) + abs(dot(g, sy * vec2(size))), 0.001));
+	float km_px = max(0.5 * (length(sx * vec2(size) * km) + length(sy * vec2(size) * km)), 0.001);
+	if (v.x == 0.0 && v.y == 0.0) {
+		return vec3(v, km_px);  // a costa ainda não foi calculada
+	}
+	if (abs(v.x) < 20.0) {
+		vec2 off = coast_warp(uv, km_px);
+		off.x *= min(km.x / km.y, 1.0);  // perto dos polos o ponto fica estreito
+		p += off / km;
+		i = ivec2(floor(p));
+		f = p - floor(p);
+	}
+	vec3 a = coast_point(i, size), b = coast_point(i + ivec2(1, 0), size);
+	vec3 c = coast_point(i + ivec2(0, 1), size), d = coast_point(i + ivec2(1, 1), size);
+	vec3 m = mix(mix(a, b, f.x), mix(c, d, f.x), f.y);
+	vec2 slope = vec2(mix(b.x - a.x, d.x - c.x, f.y), mix(c.x - a.x, d.x - b.x, f.x)) / km;
+	float steep = length(slope);
+	// Onde os 4 pontos quase não mudam, a inclinação some: a distância não passa da do campo.
+	float far = max(m.z, min(km.x, km.y));
+	float dist = sign(m.x - 0.5) * min(abs(m.x - 0.5) / max(steep, 1e-6), far);
+	return vec3(dist, m.y, km_px);
 }
 
 // Terra pela costa do mapa político (0..1, com a borda de um pixel de tela). known = false enquanto a costa não foi calculada.
@@ -59,13 +118,13 @@ float coast_land(vec2 uv, out bool known) {
 	return smoothstep(-0.5 * c.z, 0.5 * c.z, c.x);
 }
 
-// A "terra sólida" da imagem de uma camada (solid, 0..1) cortada pela costa do mapa político, só a até 20 km dela: a costa da imagem passa até meio pixel
-// do mapa além da desenhada, e essa faixa aparecia como terra no mar. Longe da costa (gelo marinho, por exemplo) não mexe.
+// A "terra sólida" da imagem de uma camada (solid, 0..1): a até 20 km da costa vale a do mapa político, nos dois sentidos, para a costa ser
+// a mesma em todos os mapas (as cores da terra do satélite já vêm estendidas para o mar). Longe da costa (gelo marinho, por exemplo) não mexe.
 float coast_clip(vec2 uv, float solid) {
 	bool known;
 	float land = coast_land(uv, known);
 	float d = textureLod(coast_map, vec2(uv.x, clamp(uv.y, 0.0, 1.0)), 0.0).r;
-	return (known && d > -20.0) ? min(solid, land) : solid;
+	return (known && abs(d) < 20.0) ? land : solid;
 }
 
 int political_id(ivec2 p, ivec2 size) {

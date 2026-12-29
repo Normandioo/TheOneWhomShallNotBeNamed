@@ -37,12 +37,12 @@ void fragment() {
 	if (experimental) {
 		float wet;
 		col = satellite_surface(tex, n, guv, h, detail_m, wet);
-		SPECULAR = 0.14 * wet;
-		ROUGHNESS = mix(1.0, 0.36, wet);
+		SPECULAR = 0.13 * wet;
+		ROUGHNESS = mix(1.0, 0.58, wet);  // mar com ondas: um brilho largo e fraco, não um ponto branco
 	} else if (natural) {
 		float solid = coast_clip(guv, smoothstep(0.3, 0.7, tex.a));
 		float lat = asin(clamp(n.y, -1.0, 1.0));
-		vec3 water = h >= 0.0 ? tex.rgb : pow(water_color(h, lat), vec3(2.2));
+		vec3 water = h >= 0.0 && coast_sample(guv).y > 0.0 ? tex.rgb : pow(water_color(min(h, -30.0), lat), vec3(2.2));
 		vec3 pos_m = n * RADIUS;
 		float px_m = length(fwidth(pos_m));
 		vec2 fd = fine_detail(pos_m, px_m);
@@ -51,17 +51,20 @@ void fragment() {
 		detail_m = fd.y * rough * solid;
 		col = mix(water, col, solid);
 		float wet = 1.0 - solid;
-		SPECULAR = 0.35 * wet;
-		ROUGHNESS = mix(1.0, 0.32, wet);
+		SPECULAR = 0.13 * wet;
+		ROUGHNESS = mix(1.0, 0.58, wet);
+	}
+	if (natural || experimental) {
+		float snow;
+		col = snow_tone(col, snow);
+		detail_m *= 1.0 - 0.6 * snow;
+		EMISSION = air_glow(dot(NORMAL, VIEW));
 	}
 	ALBEDO = col;
 	ALBEDO = river_paint(guv, ALBEDO);
 	ALBEDO = river_highlight(guv, ALBEDO, pow(vec3(0.05, 0.40, 0.90), vec3(2.2)));
 	ALBEDO = political_paint(guv, ALBEDO);
 	ALBEDO = brush_preview(n, ALBEDO);
-	if (experimental) {
-		EMISSION = vec3(0.055, 0.115, 0.26) * pow(1.0 - clamp(dot(NORMAL, VIEW), 0.0, 1.0), 4.0);
-	}
 	NORMAL = relief_normal(n, guv, h, NORMAL, VIEW_MATRIX * MODEL_MATRIX);
 	if (natural || experimental) {
 		NORMAL = bump(NORMAL, VERTEX, detail_m * relief * 1e-6);
