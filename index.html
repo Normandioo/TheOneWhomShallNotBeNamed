@@ -1,0 +1,108 @@
+<!DOCTYPE html>
+<html lang="pt-BR"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Playtest do Evron</title>
+<meta name="claude:search" content="Plano de playtest do Evron, um programa para criar e administrar mundos num globo 3D. O testador segue seis missões, anota onde travou e copia um relato pronto para enviar. Página ilustrada com um globo sobre fundo azul-marinho. Também: roteiro de teste, formulário de feedback.">
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#fff,#171116);--ink:light-dark(#2a1b25,#f3eaf0);--soft:light-dark(#f4ebf0,#251b23);--line:light-dark(#d9c6d0,#4a3843);--main:light-dark(#7d566a,#d9a9c0);--btn:#7d566a}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+html{scroll-padding-top:16px}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 "Open Sans",system-ui,sans-serif;overflow-x:clip}
+.band{padding:clamp(28px,4vw,60px) max(5vw,16px)}.band>*{max-width:1160px;margin-inline:auto}
+.hero{background:#05070b;color:#fff;display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);align-items:center;overflow:hidden}
+.hero div{padding:32px 24px 32px max(5vw,16px)}.hero img{width:100%;display:block}
+h1,h2,h3{font-family:"IM Fell English SC",Georgia,serif;font-weight:400;line-height:1.08;margin:0}
+h1{font-size:clamp(36px,5vw,52px)}h2{font-size:32px;margin-bottom:16px}h3{font-size:24px}
+p{margin:12px 0;max-width:68ch}li{margin:6px 0;max-width:66ch}ul,ol{padding-left:22px;margin:10px 0}
+a{color:var(--main)}.hero a{color:#ffb3d1}.soft{background:var(--soft)}
+.cols{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px 48px}
+article{display:grid;grid-template-columns:minmax(0,1.2fr) minmax(0,1fr);gap:8px 48px;padding:28px 0;border-top:1px solid var(--line)}
+article small{font-size:15px;color:var(--main);display:block}
+label,legend{font-weight:600;display:block;margin-top:12px}fieldset{border:0;padding:0;margin:0}
+fieldset label{display:inline-flex;align-items:center;gap:8px;min-height:44px;margin:0 18px 0 0;font-weight:400}
+input[type=radio]{width:20px;height:20px;accent-color:var(--btn)}
+textarea,input[type=text]{width:100%;font:inherit;color:inherit;background:var(--bg);border:1px solid var(--main);border-radius:4px;padding:10px;margin-top:4px}
+textarea{min-height:88px;resize:vertical}
+button{font:600 16px "Open Sans",sans-serif;background:var(--btn);color:#fff;border:0;border-radius:4px;min-height:48px;padding:0 24px;cursor:pointer;margin-top:16px}
+:focus-visible{outline:3px solid #d13f7f;outline-offset:2px}
+code{overflow-wrap:anywhere}figure{margin:12px 0}figure img{width:100%;max-width:420px;border-radius:4px;display:block}
+#out{min-height:220px;margin-top:16px}
+@media(max-width:680px){.hero,.cols,article{grid-template-columns:minmax(0,1fr)}.hero img{order:-1;max-height:46vh;object-fit:cover}.hero div{padding:20px 16px 32px}}
+#estado{position:fixed;right:16px;bottom:16px;margin:0;background:var(--btn);color:#fff;padding:8px 14px;border-radius:4px;font-size:15px;max-width:calc(100vw - 32px)}#estado:empty{display:none}</style>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IM+Fell+English+SC&family=Open+Sans:wght@400;600&display=swap"></head><body>
+<header class="hero"><div><h1>Playtest do Evron</h1>
+<p>O Evron cria e administra mundos num globo 3D. Você vai gerar um planeta, abrir uma mina e avançar o tempo.</p>
+<p><b>Reserve cerca de 1h15</b>, de preferência de uma vez só. Dá para parar entre as missões.</p>
+<p>O que mais ajuda é saber <b>onde você travou</b> e o que esperava que acontecesse. Se algo ficou confuso, a culpa é do programa, não sua.</p>
+<p><a href="#preparar">Preparar</a> · <a href="#missoes">Missões</a> · <a href="#relato">Para terminar</a></p></div>
+<img src="globo.jpg" alt="Globo do Evron com sete países coloridos num planeta gerado"></header>
+<main>
+<section class="band soft" id="preparar"><h2>Antes de começar</h2><div class="cols"><div><h3>Instale</h3><ol>
+<li>Baixe o atalho na <a target="_blank" rel="noopener" href="https://github.com/Normandioo/TheOneWhomShallNotBeNamed/releases/latest">versão mais nova</a>: <code>Evron-atalho-windows.zip</code> ou <code>Evron-atalho-linux.tar.gz</code>.</li>
+<li>Extraia numa pasta só dele, fora de Arquivos de Programas.</li>
+<li>Abra por <code>Evron.bat</code> (no Linux, <code>./evron.sh</code>). Se o Windows avisar, escolha “Mais informações” e “Executar assim mesmo”.</li>
+<li>Na primeira vez ele baixa cerca de 550 MB. Depois, só o que mudou.</li></ol></div>
+<div><h3>Bom saber</h3><ul>
+<li><b>Já testou antes?</b> Feche o jogo e abra de novo pelo atalho para receber a versão nova. Ele guarda uma cópia do seu mundo antes de atualizar.</li>
+<li>Tente primeiro sem ajuda. Se empacar por uns 3 minutos, anote e siga em frente.</li>
+<li>Print ajuda muito. No Windows: <b>Win + Shift + S</b>.</li>
+<li>Ctrl + Z desfaz. F1 mostra os atalhos.</li></ul></div></div></section>
+<section class="band" id="missoes"><h2>Seis missões e um tempo livre</h2><p>Faça na ordem: uma usa o resultado da outra. O que você escrever aqui é enviado ao criador do Evron enquanto você digita. Não precisa apertar nada, e pode parar e voltar depois neste mesmo navegador.</p><div id="lista"></div></section>
+<section class="band soft"><h2>Já sabemos, não precisa relatar</h2><ul>
+<li>Lagos muito pequenos podem ter risquinhos em volta no mapa de países.</li>
+<li>O planeta novo já vem com minerais, mas sem países, cidades, vegetação e animais.</li>
+<li>Criar um planeta leva cerca de 2 minutos, e o mapa de satélite chega um pouco depois.</li></ul></section>
+<section class="band" id="relato"><h2>Para terminar</h2><div class="cols"><div>
+<label for="nome">Seu nome ou apelido (se quiser)</label><input type="text" id="nome">
+<label for="pc">Seu computador (sistema, memória e placa de vídeo, se souber)</label><input type="text" id="pc">
+<label for="melhor">O que você mais gostou?</label><textarea id="melhor"></textarea>
+<label for="pior">O que mais atrapalhou?</label><textarea id="pior"></textarea>
+<label for="usaria">Você usaria para criar um mundo seu? O que falta?</label><textarea id="usaria"></textarea></div>
+<div><h3>Se algo quebrou</h3><label for="erro">O que você fez, o que esperava e o que aconteceu. Acontece de novo se repetir?</label><textarea id="erro"></textarea>
+<p>Se o programa fechou sozinho, mande junto o arquivo mais recente da pasta de registros. Ele pode conter o nome do seu usuário no computador.</p>
+<p>Windows: <code>%APPDATA%\Godot\app_userdata\Evron\logs</code><br>Linux: <code>~/.local/share/godot/app_userdata/Evron/logs</code></p>
+<button id="copiar" type="button">Copiar minhas respostas</button><p id="aviso" role="status">Suas respostas já foram enviadas aos poucos. Mande os prints na conversa; este botão é só para guardar uma cópia.</p>
+<textarea id="out" readonly hidden aria-label="Relato pronto"></textarea></div></div></section>
+</main>
+<p id="estado" role="status"></p>
+<img id="criarimg" hidden alt="" src="criar.jpg">
+<script>{
+const M=[
+["Conhecer o globo",10,["Siga o “Tutorial básico”, se ele aparecer. Se não, está em Opções → Ajuda.","Gire, aproxime e afaste. Aperte M para ver o mapa plano e M para voltar.","Abra o Menu e, na janela Mapas, troque entre países, relevo, clima e biomas."],"Você entendeu sozinho para que o programa serve? Algum botão enganou você?"],
+["Criar o seu planeta",10,["Vá em Menu → Mundo → Abrir outro mundo… → Criar planeta…","Mude dois ou três valores e aperte Prévia. Repita até gostar.","Aperte Criar e espere. Se “Criar planeta…” não existir aí, sua versão é antiga: abra de novo pelo atalho."],"Os valores fizeram o que você imaginava? Anote a semente e quanto tempo demorou.",1],
+["Explorar o que nasceu",10,["Olhe o relevo, o clima, os biomas e os rios de perto.","Olhe a mesma região em vários mapas: o clima, a chuva e o bioma combinam?","Procure algo estranho: rio subindo morro, deserto encharcado, lago fora do lugar."],"O planeta parece de verdade? O que quebrou a ilusão? Mande um print."],
+["Achar minérios",10,["No Menu, abra Recursos e escolha uma categoria, como Metais comuns.","Ordene a tabela por uma coluna. Abra o Cobre e veja todos os locais dele.","Use o alfinete de um local para ir até ele no mapa."],"Os minerais estão onde você esperaria? A área e a quantidade fazem sentido? Há locais demais ou de menos?"],
+["Abrir uma mina",15,["No Menu, abra Economia e aperte ＋ Nova cidade. Dê um nome, ponha 100 trabalhadores e aperte Escolher no mapa. Clique bem ao lado da jazida de cobre e confirme em Criar cidade aqui.","Em Atividades econômicas, crie uma chamada Mineração, junte o produto Cobre e aplique à sua cidade.","No alto à direita, abra Avançar… e escolha +1 mês. Veja o estoque da cidade e depois avance +1 ano."],"Conseguiu produzir cobre? Em que passo quase desistiu? Avançar o tempo travou o computador?"],
+["Mudar o mundo",10,["Crie um país: na barra de baixo, abra Criar → País, província ou área no mapa… Escolha País, pinte uma área, conclua e dê um nome.","Em Esculpir relevo, levante uma montanha. Desfaça e refaça.","Feche o programa e abra de novo."],"Pintar foi agradável? Tudo o que você fez continuava lá depois de reabrir?"],
+["Tempo livre",10,["Faça o que quiser: a história de um país, uma guerra, um calendário, outro planeta."],"O que você tentou fazer e não encontrou?"]];
+const $=i=>document.getElementById(i),R=["Consegui","Com dificuldade","Não consegui"];
+$("lista").innerHTML=M.map((m,i)=>`<article><div><small>${m[1]} minutos</small><h3>${m[0]}</h3><ol>${m[2].map(x=>`<li>${x}</li>`).join("")}</ol>${m[4]?`<figure><img data-criar alt="Janela Criar planeta, com semente, porcentagem de terra, placas, relevo, temperatura e umidade"></figure>`:""}</div><div><fieldset><legend>Como foi?</legend>${R.map((r,j)=>`<label for="r${i}-${j}"><input type="radio" name="r${i}" id="r${i}-${j}">${r}</label>`).join("")}</fieldset><label for="n${i}">${m[3]}</label><textarea id="n${i}"></textarea></div></article>`).join("");
+document.querySelector("[data-criar]").src=$("criarimg").src;
+const F=[...document.querySelectorAll("input,textarea:not([readonly])")],K="evron-playtest-1",hot=window.claude?.hot;
+const get=()=>Object.fromEntries(F.map(e=>[e.id,e.type=="radio"?e.checked:e.value]).filter(x=>x[1]));
+const put=d=>F.forEach(e=>{if(d&&e.id in d){if(e.type=="radio")e.checked=d[e.id]===true;else e.value=String(d[e.id])}});
+let old={};try{old=JSON.parse(localStorage.getItem(K))||{}}catch{}
+put(old);
+const start=d=>put(d);hot?.snapshot?.(get);if(hot?.ready)hot.ready(start);else start(hot?.data);
+document.addEventListener("input",()=>{try{localStorage.setItem(K,JSON.stringify(get()))}catch{}});
+let id;try{id=localStorage.getItem(K+"-id")}catch{}
+if(!id){id=crypto.randomUUID();try{localStorage.setItem(K+"-id",id)}catch{}}
+// sem cookies: com mais de uma conta Google logada, o Google desvia o endereço e ele deixa de existir
+const URL_ENVIO="https://script.google.com/macros/s/AKfycbwzpmIlrjr5fo-NObOkeGRBcHhS_9WkguuJ6i6JgbmyIaYrQOSgBjG16681I2AzvaxrdQ/exec";
+const post=async()=>{const x=await fetch(URL_ENVIO,{method:"POST",credentials:"omit",body:JSON.stringify({id,respostas:rows()}),signal:AbortSignal.timeout(30000)});if(await x.text()!=="ok")throw new Error("recusado")};
+const say=t=>$("estado").textContent=t;
+let timer,busy=false,dirty=false,wait=1500;
+const rows=()=>[$("nome").value,$("pc").value,...M.flatMap((_,i)=>[R.find((_,j)=>$(`r${i}-${j}`).checked)||"",$("n"+i).value]),...["melhor","pior","usaria","erro"].map(i=>$(i).value)];
+const send=()=>{if(busy||!dirty)return;busy=true;dirty=false;say("Enviando…");
+post().then(()=>{busy=false;wait=1500;if(dirty)plan();else say("Respostas enviadas")},()=>{busy=false;dirty=true;wait=Math.min(wait*2,60000);say("Não enviou. Tentando de novo…");plan()})};
+const plan=()=>{clearTimeout(timer);timer=setTimeout(send,wait)};
+document.addEventListener("input",()=>{dirty=true;plan()});
+addEventListener("beforeunload",e=>{if(busy||dirty)e.preventDefault()});
+document.querySelectorAll('a[href^="#"]').forEach(a=>a.addEventListener("click",e=>{e.preventDefault();$(a.hash.slice(1)).scrollIntoView()}));
+$("copiar").addEventListener("click",async()=>{
+const v=i=>$(i).value.trim()||"(sem resposta)";
+const t=["PLAYTEST DO EVRON","Nome: "+v("nome"),"Computador: "+v("pc"),"",...M.flatMap((m,i)=>[m[0]+": "+(R.find((_,j)=>$(`r${i}-${j}`).checked)||"não marcado"),v("n"+i),""]),"Mais gostou: "+v("melhor"),"Mais atrapalhou: "+v("pior"),"Usaria / o que falta: "+v("usaria"),"Erros: "+v("erro")].join("\n");
+$("out").value=t;$("out").hidden=false;
+try{await navigator.clipboard.writeText(t);$("aviso").textContent="Copiado."}
+catch{$("out").select();$("aviso").textContent="Não deu para copiar sozinho. Selecione o texto abaixo e copie."}});
+}</script></body></html>
