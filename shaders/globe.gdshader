@@ -434,8 +434,23 @@ void fragment() {
 		float px_m = length(fwidth(pos_m));
 		vec2 fd = fine_detail(pos_m, px_m);
 		float rough = 0.35 + 0.65 * smoothstep(200.0, 2500.0, h); // montanha é mais áspera que planície
-		col = nat.rgb * (1.0 + 0.22 * fd.x * solid);
-		detail_m = fd.y * rough * solid;
+		// Para onde o terreno desce ali, pela altitude (uma amostra a um ponto da grade de cada lado).
+		vec2 step_uv = 1.0 / vec2(textureSize(height_map, 0));
+		float dx = max(textureLod(height_map, uv + vec2(step_uv.x, 0.0), 0.0).r, 0.0) - max(textureLod(height_map, uv - vec2(step_uv.x, 0.0), 0.0).r, 0.0);
+		float dy = max(textureLod(height_map, uv + vec2(0.0, step_uv.y), 0.0).r, 0.0) - max(textureLod(height_map, uv - vec2(0.0, step_uv.y), 0.0).r, 0.0);
+		vec3 east = normalize(vec3(n.z, 0.0, -n.x)), north = cross(n, east);
+		vec2 cell_m = 6371000.0 * vec2(TAU * max(sqrt(1.0 - n.y * n.y), 0.05), PI) * step_uv;
+		vec3 down = -east * dx / (2.0 * cell_m.x) + north * dy / (2.0 * cell_m.y);
+		float relief_m, own;
+		vec3 ground = ground_paint(nat.rgb, n, pos_m, px_m, h, down, relief_m, own);
+		float far = smoothstep(80.0, 260.0, px_m);
+		if (far > 0.0) {
+			float river_km = satellite_rivers_on > 0.5 ? satellite_river_distance(uv, sqrt(max(0.0, 1.0 - n.y * n.y)))
+					: rivers_on ? length(textureLod(river_offset, uv, 0.0).rg) : 1000.0;
+			ground = mix(ground, far_paint(ground, pos_m, px_m, down, normalize(north - east), river_km, h), far);
+		}
+		col = ground * (1.0 + 0.22 * fd.x * solid * (1.0 - 0.7 * own));
+		detail_m = (fd.y * rough * (1.0 - 0.7 * own) + relief_m) * solid;
 		col = mix(water, col, solid);
 		{
 			// A altura da terra ali: a maior dos 4 pontos em volta (o do mar puxaria para baixo).

@@ -57,11 +57,11 @@ func _init() -> void:
 		func(on: bool) -> void:
 			height.visible = on
 			relief_changed.emit(height.value if on else 0.0))
-	height.min_value = 5.0
+	height.min_value = 1.0
 	height.max_value = 60.0
 	height.value = 15.0
 	height.visible = false
-	height.tooltip_text = "Quanto a altura é exagerada"
+	height.tooltip_text = "Quanto a altura é exagerada (todo à esquerda: escala real, 1:1)"
 	height.value_changed.connect(func(v: float) -> void:
 		if relief.button_pressed:
 			relief_changed.emit(v))

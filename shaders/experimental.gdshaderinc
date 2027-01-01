@@ -96,6 +96,21 @@ float satellite_river(vec2 uv, float cos_lat, float pixel_km, float min_px, floa
 	return coverage;
 }
 
+// Distância em km até a linha do rio mais próximo. Só vale até uns 20 km: é a folga com que cada célula lista os trechos (HaloKm).
+float satellite_river_distance(vec2 uv, float cos_lat) {
+	ivec2 cell = ivec2(int(fract(uv.x) * 1024.0), clamp(int(uv.y * 512.0), 0, 511));
+	ivec2 span = ivec2(texelFetch(satellite_river_atlas, cell, 0).rg);
+	vec2 km = vec2(TAU * cos_lat, PI) * (RADIUS * 0.001);
+	float closest_km = 1000.0;
+	for (int i = 0; i < min(span.y, 128); i++) {
+		vec4 segment = river_texel(span.x + i * 2);
+		vec2 origin = vec2(fract(segment.x - uv.x + 0.5) - 0.5, segment.y - uv.y) * km;
+		vec2 delta = segment.zw * km;
+		closest_km = min(closest_km, length(origin + clamp(-dot(origin, delta) / max(dot(delta, delta), 1e-8), 0.0, 1.0) * delta));
+	}
+	return closest_km;
+}
+
 // Sobreposição "Rios em destaque" em qualquer camada: os MESMOS rios do satélite experimental (satellite_river, trechos com largura de
 // tools/build_indexed_rivers.py), em azul vivo. O traço nunca fica mais fino que 2,5 pixels de tela; a borda é
 // endurecida para o traço ficar firme. color: azul na mesma escala (sRGB ou linear) de col.
